@@ -139,14 +139,19 @@ enum WorkModeTests {
         world.frames[4] = nil; world.frames[5] = nil
 
         T.sec("2.18 工作模式：不可移动、尺寸受限、撤销时窗口已关闭")
+        // 先把微信挪离保存位置再标成不可移动。已经在目标上的窗口读回一致，会算成功。
+        let parked = CGRect(x: 40, y: 60, width: 280, height: 400)
+        world.frames[2] = parked
         world.fixed = [2]
         c.screensProvider = { screens }
         _ = c.stageRestore(id)
         let partial = c.confirmRestore()
-        T.check(partial.contains("不可移动") && world.frames[1] != before.0 && world.frames[2] == wechat.frame, "不可移动的窗口跳过，其他窗口照常恢复", partial)
+        T.check(partial.contains("不可移动") && partial.contains("Chrome") && world.frames[2] == parked, "不可移动的窗口停在原地，其他窗口照常恢复", partial)
         _ = c.undoMove()
-        T.check(world.frames[1] == before.0, "撤销只还原实际移动过的窗口")
+        T.check(world.frames[2] == parked, "撤销不动当初没移成的窗口")
         world.fixed = []
+        world.frames[1] = before.0
+        world.frames[2] = before.1
         world.widen = [1]
         _ = c.stageRestore(id)
         let limited = c.confirmRestore()
