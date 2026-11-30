@@ -344,21 +344,30 @@ enum WorkModeTests {
         guard let saved = work.store.layouts().first else { T.check(false, "界面保存了工作模式"); return }
         T.check(saved.windows.count == 2 && !saved.windows.contains { $0.appKey == "com.apple.Notes" }, "界面只保存点过的窗口")
         let before = (world.frames[1]!, world.frames[2]!, world.frames[3]!)
+        // 刚保存时窗口就在目标上。确认会把它放回原位，坐标不变，不能据此判断没移动。先挪开再恢复。
+        let parked1 = CGRect(x: 24, y: 48, width: before.0.width, height: before.0.height)
+        let parked2 = CGRect(x: 36, y: 64, width: before.1.width, height: before.1.height)
+        world.frames[1] = parked1
+        world.frames[2] = parked2
         T.find(root, id: "work.preview.\(saved.id.uuidString)")?.press()
         T.settle(0.3)
         T.check(T.find1(root, id: "work.step.0") != nil && world.moves.isEmpty, "预览出现且还没移动")
         T.find(root, id: "work.confirm")?.press()
         T.settle(0.3)
-        T.check(world.frames[1] != before.0 && world.frames[2] != before.1 && world.frames[3] == before.2, "确认后只移动选中的窗口")
+        T.check(world.frames[1] == before.0 && world.frames[2] == before.1 && world.frames[3] == before.2, "确认后只移动选中的窗口", "1=\(world.frames[1]!) 2=\(world.frames[2]!) 3=\(world.frames[3]!)")
         T.find(root, id: "work.undo")?.press()
         T.settle(0.3)
-        T.check(world.frames[1] == before.0 && world.frames[2] == before.1, "界面可以撤销这次恢复")
+        T.check(world.frames[1] == parked1 && world.frames[2] == parked2 && world.frames[3] == before.2, "界面可以撤销这次恢复")
+        world.frames[1] = before.0
+        world.frames[2] = before.1
         world.gone = [2]
         T.find(root, id: "work.preview.\(saved.id.uuidString)")?.press()
-        T.settle(0.4)
-        let skip = T.find1(root, id: "work.step.1")
-        let label = skip.map { T.axString($0.o, "accessibilityLabel") } ?? ""
-        T.check(label.contains("不会") || label.lowercased().contains("will not"), "跳过原因出现在预览里", label)
+        var skipLabel = ""
+        let skipShown = T.waitUntil(2) {
+            skipLabel = T.find1(root, id: "work.step.1").map { T.axString($0.o, "accessibilityLabel") } ?? ""
+            return skipLabel.contains("不会") || skipLabel.lowercased().contains("will not")
+        }
+        T.check(skipShown, "跳过原因出现在预览里", skipLabel)
         T.find(root, id: "work.cancel")?.press()
         T.check(world.frames[1] == before.0, "取消预览不移动")
         world.gone = []

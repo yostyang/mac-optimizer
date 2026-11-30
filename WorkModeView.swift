@@ -643,9 +643,12 @@ struct WorkFeatures: View {
     }
 
     private func stepLine(_ text: String, _ id: String) -> some View {
+        // 收成一个辅助功能元素：标识和朗读都在同一节点上。
+        // 只给 Text 加 identifier 时，读到的往往是外层空标签，预览里的跳过原因就读不出来。
         Text(text).font(DS.sub()).foregroundColor(.primary).fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier(id)
+            .accessibilityElement()
             .accessibilityLabel(text)
+            .accessibilityIdentifier(id)
     }
 
     private static func stepText(_ step: WorkStep) -> String {
