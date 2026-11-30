@@ -188,17 +188,15 @@ enum V219Tests {
         NSApp.appearance = NSAppearance(named: .aqua)
         w.appearance = NSAppearance(named: .aqua)
         T.find(root, id: "zone.row.com.google.Chrome")?.press()
-        T.settle(0.2)
-        T.check(T.find1(root, id: "zone.win.44") != nil, "同一个应用的第二扇窗口可以单独指定")
+        T.check(T.waitUntil(3) { T.find1(root, id: "zone.win.44") != nil && T.find1(root, id: "zone.win.44.pick.0") != nil }, "同一个应用的第二扇窗口可以单独指定")
         T.find(root, id: "zone.pick.0")?.press()
         T.find(root, id: "zone.win.44.pick.0")?.press()
         T.find(root, id: "zone.row.com.tencent.xinWeChat")?.press()
-        T.settle(0.2)
         T.find(root, id: "zone.pick.0")?.press()
-        T.find(root, id: "zone.apply")?.press()
-        T.settle(0.3)
         let moves = world.moves.count
-        T.check(T.find1(root, id: "zone.step.0") != nil && world.moves.count == moves, "叠放预览出现时还没有移动")
+        T.find(root, id: "zone.apply")?.press()
+        let previewShown = T.waitUntil(3) { T.find1(root, id: "zone.step.0") != nil }
+        T.check(previewShown && world.moves.count == moves, "叠放预览出现时还没有移动")
         T.find(root, id: "zone.confirm")?.press()
         T.settle(0.3)
         let placed = split.prefs.zones("T219", in: screen.visible)!.map { SplitLayout.toAX($0, primaryHeight: 900) }

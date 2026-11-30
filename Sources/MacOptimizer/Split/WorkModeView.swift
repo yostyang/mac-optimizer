@@ -664,30 +664,35 @@ struct WorkFeatures: View {
     @ViewBuilder
     private func roleRows(_ row: WorkController.AppRow, names: [String], rows: [[Int]], weights: [CGFloat]?) -> some View {
         let wins = work.windows.filter { $0.appKey == row.key }
-        if wins.count > 1, let weights {
+        let extra = wins.enumerated().filter { $0.offset > 0 }
+        // 标识必须落在自己的辅助功能元素上。只写在外层 VStack 上时，系统不会把这个 id 放进辅助功能树，子按钮也会被盖住。
+        if !extra.isEmpty, let weights {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L.text("其余窗口", "Other windows")).font(DS.cap()).foregroundColor(DS.text.secondary)
-                ForEach(Array(wins.enumerated()), id: \.element.id) { ordinal, win in
-                    if ordinal > 0 {
-                        let role: WindowRole = win.title.isEmpty ? .ordinal(ordinal) : .title(win.title)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(win.title.isEmpty ? role.text(en: L.en) : win.title).font(DS.sub()).lineLimit(1)
-                            HStack(spacing: 6) {
-                                ForEach(names.indices, id: \.self) { i in
-                                    Button(names[i]) {
-                                        guard let address = AppZonePlanner.address(index: i, columns: weights.count, rows: rows) else { return }
-                                        _ = work.assign(appKey: row.key, name: row.name, display: display, column: address.column, half: address.half, role: role)
-                                    }
-                                    .font(DS.sub())
-                                    .accessibilityIdentifier("zone.win.\(win.id).pick.\(i)")
-                                    .accessibilityLabel(names[i])
+                ForEach(extra, id: \.element.id) { ordinal, win in
+                    let role: WindowRole = win.title.isEmpty ? .ordinal(ordinal) : .title(win.title)
+                    let label = win.title.isEmpty ? role.text(en: L.en) : win.title
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label).font(DS.sub()).lineLimit(1)
+                            .accessibilityElement()
+                            .accessibilityLabel(L.text("\(row.name) 的\(label)", "\(row.name) \(label)"))
+                            .accessibilityIdentifier("zone.win.\(win.id)")
+                        HStack(spacing: 6) {
+                            ForEach(names.indices, id: \.self) { i in
+                                Button(names[i]) {
+                                    guard let address = AppZonePlanner.address(index: i, columns: weights.count, rows: rows) else { return }
+                                    _ = work.assign(appKey: row.key, name: row.name, display: display, column: address.column, half: address.half, role: role)
                                 }
+                                .font(DS.sub())
+                                .accessibilityIdentifier("zone.win.\(win.id).pick.\(i)")
+                                .accessibilityLabel(names[i])
                             }
                         }
-                        .accessibilityIdentifier("zone.win.\(win.id)")
                     }
+                    .accessibilityElement(children: .contain)
                 }
             }
+            .accessibilityElement(children: .contain)
         }
     }
 
