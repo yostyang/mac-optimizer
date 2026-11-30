@@ -1,6 +1,7 @@
-// 2.18 应用默认分区：把一个应用指定到当前布局的一个区。
-// 右栏如果已经上下拆分，两个应用可以分别放上半区和下半区。
-// 同一个区只放一个窗口，不会把三个及以上的窗口叠进同一个区，也不做更细的多窗口角色。
+// 应用默认分区：把一个应用的一扇窗口指定到当前布局的一个区。键仍是 split.appZones.v1。
+// 右栏如果已经上下拆分，可以分别放上半区和下半区。带鱼屏默认比例仍是 1:2:1（25/50/25）。
+// 2.18 的记录没有 role / joinsStack：读出来是「最前面的窗口、不叠放」，同一个区后来的应用仍然跳过。
+// 2.19：更细的窗口角色（第 n 扇、指定标题），以及 joinsStack 时把三扇及以上叠进同一个区。
 // 没打开的应用不会被启动，任何应用都不会被退出。
 import Foundation
 
@@ -22,7 +23,54 @@ struct AppZone: Codable, Equatable, Identifiable {
     var displayName: String
     var column: Int
     var half: AppZoneHalf
-    var id: String { appKey + "@" + displayUUID }
+    /// 缺省是最前面的窗口，这样 2.18 写下去的记录不用改。
+    var role: WindowRole = .front
+    /// 缺省不叠放。只有用户把另一扇窗口放进已经有人的区时才为 true。
+    var joinsStack: Bool = false
+    var id: String {
+        let base = appKey + "@" + displayUUID
+        if case .front = role { return base }
+        return base + "#" + role.storage
+    }
+
+    private enum Keys: String, CodingKey {
+        case appKey, appName, displayUUID, displayName, column, half, role, joinsStack
+    }
+
+    init(appKey: String, appName: String, displayUUID: String, displayName: String, column: Int, half: AppZoneHalf, role: WindowRole = .front, joinsStack: Bool = false) {
+        self.appKey = appKey
+        self.appName = appName
+        self.displayUUID = displayUUID
+        self.displayName = displayName
+        self.column = column
+        self.half = half
+        self.role = role
+        self.joinsStack = joinsStack
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        appKey = try c.decode(String.self, forKey: .appKey)
+        appName = try c.decode(String.self, forKey: .appName)
+        displayUUID = try c.decode(String.self, forKey: .displayUUID)
+        displayName = try c.decode(String.self, forKey: .displayName)
+        column = try c.decode(Int.self, forKey: .column)
+        half = try c.decode(AppZoneHalf.self, forKey: .half)
+        role = try c.decodeIfPresent(WindowRole.self, forKey: .role) ?? .front
+        joinsStack = try c.decodeIfPresent(Bool.self, forKey: .joinsStack) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(appKey, forKey: .appKey)
+        try c.encode(appName, forKey: .appName)
+        try c.encode(displayUUID, forKey: .displayUUID)
+        try c.encode(displayName, forKey: .displayName)
+        try c.encode(column, forKey: .column)
+        try c.encode(half, forKey: .half)
+        try c.encode(role, forKey: .role)
+        try c.encode(joinsStack, forKey: .joinsStack)
+    }
 }
 
 struct AppZoneStore {
@@ -73,6 +121,7 @@ enum AppZoneSkip: Equatable {
     case needsSplit(app: String, half: AppZoneHalf)
     case needsHalf(app: String)
     case zoneTaken(app: String, by: String, zone: String)
+    case roleMissing(app: String, role: WindowRole)
     case notMovable(app: String)
     case windowClosed(app: String)
 
@@ -100,8 +149,11 @@ enum AppZoneSkip: Equatable {
             return en ? "\(app) is assigned to the whole column, but that column is now split top/bottom. Choose the upper or lower half. The window was not moved."
                 : "「\(app)」指定了整栏，但这一栏已经分成上下两区。请改成上方或下方后再应用，这次没有移动。"
         case .zoneTaken(let app, let by, let zone):
-            return en ? "\(app) and \(by) are both assigned to “\(zone)”. Only one window is placed in a zone, so \(app) was skipped."
-                : "「\(app)」和「\(by)」都指定了「\(zone)」。一个区只放一个窗口，已跳过「\(app)」。"
+            return en ? "\(app) and \(by) are both assigned to “\(zone)”. This assignment does not join the stack, so \(app) was skipped."
+                : "「\(app)」和「\(by)」都指定了「\(zone)」。这次指定没有加入叠放，已跳过「\(app)」。"
+        case .roleMissing(let app, let role):
+            return en ? "Can't find \(app)'s \(role.text(en: true)). A new window will not be opened, and nothing was moved."
+                : "找不到「\(app)」的\(role.text(en: false))。不会新建窗口，也没有移动。"
         case .notMovable(let app):
             return en ? "\(app)'s window cannot be moved, so it was skipped."
                 : "「\(app)」的窗口不可移动，已跳过。"
@@ -116,6 +168,7 @@ enum AppZoneSkip: Equatable {
          .noLayout(app: "微信", display: "内建显示器"), .columnMissing(app: "微信", column: 4, columns: 3),
          .needsSplit(app: "微信", half: .top), .needsHalf(app: "微信"),
          .zoneTaken(app: "Telegram", by: "微信", zone: "右侧 1/4 上方"),
+         .roleMissing(app: "Chrome", role: .ordinal(2)),
          .notMovable(app: "微信"), .windowClosed(app: "备忘录")]
     }
 }
@@ -187,40 +240,76 @@ enum AppZonePlanner {
         var app: String
         var appKey: String
         var action: Action
+        var role: WindowRole = .front
+        var stackSlot: Int = 0
+        var sharesZone: Bool = false
+        var zoneIndex: Int = -1
+        var displayUUID: String = ""
         var isMove: Bool { if case .move = action { return true }; return false }
     }
 
-    /// 每个应用只移动最前面的一个窗口。同一区已被占用时，后面的应用跳过，不叠放。
+    /// 默认仍是一区一窗：没有 joinsStack 的后来者跳过。joinsStack 的窗口叠进同一个矩形。
+    /// 角色对不上时跳过，不新建窗口。同一应用没被指定的其余窗口保持不动。
     static func plan(assignments: [AppZone], display: SplitDisplay, prefs: SplitPrefs, primaryHeight: CGFloat, live: [LiveWindow]) -> [Step] {
         var usedZones: [Int: String] = [:]
+        var slotByZone: [Int: Int] = [:]
         var usedWindows: Set<UInt32> = []
         var steps: [Step] = []
-        for zone in assignments where zone.displayUUID == display.uuid {
+        let onDisplay = assignments.filter { $0.displayUUID == display.uuid }
+        for zone in onDisplay {
             let structure = resolve(column: zone.column, half: zone.half, prefs: prefs, display: display, primaryHeight: primaryHeight)
+            func skipped(_ reason: AppZoneSkip) {
+                steps.append(Step(app: zone.appName, appKey: zone.appKey, action: .skip(reason), role: zone.role, displayUUID: display.uuid))
+            }
             switch structure {
             case .noLayout:
-                steps.append(Step(app: zone.appName, appKey: zone.appKey, action: .skip(.noLayout(app: zone.appName, display: display.name))))
+                skipped(.noLayout(app: zone.appName, display: display.name))
             case .columnMissing(let n):
-                steps.append(Step(app: zone.appName, appKey: zone.appKey, action: .skip(.columnMissing(app: zone.appName, column: zone.column + 1, columns: n))))
+                skipped(.columnMissing(app: zone.appName, column: zone.column + 1, columns: n))
             case .needsSplit:
-                steps.append(Step(app: zone.appName, appKey: zone.appKey, action: .skip(.needsSplit(app: zone.appName, half: zone.half))))
+                skipped(.needsSplit(app: zone.appName, half: zone.half))
             case .needsHalf:
-                steps.append(Step(app: zone.appName, appKey: zone.appKey, action: .skip(.needsHalf(app: zone.appName))))
+                skipped(.needsHalf(app: zone.appName))
             case .ok(let target):
-                if let owner = usedZones[target.index] {
-                    steps.append(Step(app: zone.appName, appKey: zone.appKey, action: .skip(.zoneTaken(app: zone.appName, by: owner, zone: target.name))))
+                if let owner = usedZones[target.index], !zone.joinsStack {
+                    skipped(.zoneTaken(app: zone.appName, by: owner, zone: target.name))
                     continue
                 }
-                let mine = live.filter { $0.appKey == zone.appKey && !usedWindows.contains($0.id) }
-                guard let front = mine.first else {
+                guard let window = WindowRoleMatch.pick(zone.role, appKey: zone.appKey, live: live, used: usedWindows) else {
                     let running = live.contains { $0.appKey == zone.appKey }
-                    let reason: AppZoneSkip = running ? .noWindow(app: zone.appName) : .appNotRunning(app: zone.appName)
-                    steps.append(Step(app: zone.appName, appKey: zone.appKey, action: .skip(reason)))
+                    if !running {
+                        skipped(.appNotRunning(app: zone.appName))
+                    } else if case .front = zone.role {
+                        skipped(.noWindow(app: zone.appName))
+                    } else {
+                        skipped(.roleMissing(app: zone.appName, role: zone.role))
+                    }
                     continue
                 }
-                usedZones[target.index] = zone.appName
-                usedWindows.insert(front.id)
-                steps.append(Step(app: zone.appName, appKey: zone.appKey, action: .move(windowID: front.id, rect: target.rect, zone: target.name, extraWindows: mine.count - 1)))
+                let slot = slotByZone[target.index] ?? 0
+                slotByZone[target.index] = slot + 1
+                if usedZones[target.index] == nil { usedZones[target.index] = zone.appName }
+                usedWindows.insert(window.id)
+                let sharing = zone.joinsStack && (slot > 0 || onDisplay.contains { other in
+                    other.id != zone.id && other.joinsStack && other.column == zone.column && other.half == zone.half
+                })
+                steps.append(Step(app: zone.appName, appKey: zone.appKey,
+                                  action: .move(windowID: window.id, rect: target.rect, zone: target.name, extraWindows: 0),
+                                  role: zone.role, stackSlot: slot, sharesZone: sharing, zoneIndex: target.index, displayUUID: display.uuid))
+            }
+        }
+        let movedIDs = Set(steps.compactMap { step -> UInt32? in
+            if case .move(let id, _, _, _) = step.action { return id }
+            return nil
+        })
+        for index in steps.indices {
+            guard case .move(let id, let rect, let zone, _) = steps[index].action else { continue }
+            let key = steps[index].appKey
+            let extra = live.filter { $0.appKey == key && !movedIDs.contains($0.id) }.count
+            steps[index].action = .move(windowID: id, rect: rect, zone: zone, extraWindows: extra)
+            if steps[index].sharesZone {
+                let companions = steps.filter { $0.sharesZone && $0.zoneIndex == steps[index].zoneIndex && $0.displayUUID == steps[index].displayUUID && $0.isMove }.count
+                steps[index].sharesZone = companions >= 2
             }
         }
         return steps
@@ -254,10 +343,18 @@ enum AppZonePlanner {
         case .skip(let s): return s.text(en: en)
         case .move(_, _, let zone, let extra):
             var line = en ? "\(step.app) will move to “\(zone)”." : "将把「\(step.app)」放到「\(zone)」。"
+            if step.role != .front {
+                line += en ? " This is \(step.role.text(en: true))." : "这一扇是\(step.role.text(en: false))。"
+            }
+            if step.sharesZone {
+                line += en
+                    ? " It shares this zone with other windows. The tab bar at the bottom of the zone switches among them."
+                    : "它和同一区里的其他窗口叠在一起。用这个区底部的标签切换。"
+            }
             if extra > 0 {
                 line += en
-                    ? " Only the front window moves. The other \(extra) window\(extra == 1 ? "" : "s") of this app stay where they are."
-                    : "只移动最前面的窗口，同一应用的另外 \(extra) 个窗口保持不动。"
+                    ? " \(extra) other window\(extra == 1 ? "" : "s") of this app \(extra == 1 ? "stays" : "stay") where \(extra == 1 ? "it is" : "they are")."
+                    : "同一应用另外 \(extra) 个没有指定的窗口保持不动。"
             }
             return line
         }
@@ -265,7 +362,7 @@ enum AppZonePlanner {
 }
 
 enum AppZoneApply {
-    static func apply(steps: [AppZonePlanner.Step], mover: WorkWindowMoving) -> (moved: [WorkMoved], skipped: [AppZoneSkip], undo: [WorkUndoItem], lines: [String]) {
+    static func apply(steps: [AppZonePlanner.Step], mover: WorkWindowMoving, raise: ((UInt32) -> Bool)? = nil) -> (moved: [WorkMoved], skipped: [AppZoneSkip], undo: [WorkUndoItem], lines: [String]) {
         var moved: [WorkMoved] = []
         var skipped: [AppZoneSkip] = []
         var undo: [WorkUndoItem] = []
@@ -299,11 +396,25 @@ enum AppZoneApply {
                 } else {
                     lines.append(en ? "Moved \(step.app) to “\(zone)”." : "已把「\(step.app)」放到「\(zone)」。")
                 }
+                if step.sharesZone {
+                    lines.append(en
+                        ? "\(step.app) shares “\(zone)” with other windows. Use the tab bar at the bottom of the zone to switch."
+                        : "「\(step.app)」和同一区里的其他窗口叠在「\(zone)」。用这个区底部的标签切换。")
+                }
                 if extra > 0 {
                     lines.append(en
-                        ? "Only the front window of \(step.app) moved. The other \(extra) window\(extra == 1 ? "" : "s") stayed put."
-                        : "「\(step.app)」只移动了最前面的窗口，另外 \(extra) 个窗口保持不动。")
+                        ? "\(extra) other window\(extra == 1 ? "" : "s") of \(step.app) stayed put."
+                        : "「\(step.app)」另外 \(extra) 个没有指定的窗口保持不动。")
                 }
+            }
+        }
+        if let raise {
+            var seen = Set<String>()
+            for step in steps where step.sharesZone && step.stackSlot == 0 {
+                guard case .move(let id, _, _, _) = step.action else { continue }
+                let key = step.displayUUID + "#" + String(step.zoneIndex)
+                guard seen.insert(key).inserted else { continue }
+                _ = raise(id)
             }
         }
         if !undo.isEmpty { lines.append(en ? "You can undo this move." : "这次移动可以撤销。") }

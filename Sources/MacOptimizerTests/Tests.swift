@@ -174,6 +174,7 @@ enum MOTests {
         V216.tests()
         V217.tests()
         WorkModeTests.tests()
+        V219Tests.tests()
         sec("持久化")
         let d = UserDefaults(suiteName: "mo-selftest")!; d.removePersistentDomain(forName: "mo-selftest")
         var bs = BatterySettings(); bs.alertsOn = true; bs.lowThresholds = [3, 20, 80]; bs.sounds["low"] = "Funk"; bs.save(d)
@@ -487,6 +488,7 @@ enum MOTests {
         PageExperienceTests.snapshots(out)
         V216.snapshots(out)
         WorkModeTests.snapshots(out)
+        V219Tests.snapshots(out)
         // v1.8 / v1.9 新页截图（只做布局检查，不做黄金图比对）
         // 改动记录用固定样例：不随本机真实记录的多少而变（记录多了页面本来就该滚动）
         let realChanges = ChangeLog.shared.records
@@ -735,7 +737,7 @@ enum MOTests {
         v22UI(w)
         v23UI(w)
         v24UI(w)
-        V25.ui(w); V26.ui(w); V28.ui(w); V292.ui(w); V210.ui(w); V211.ui(w); V213.ui(w); PageExperienceTests.ui(w); V216.ui(w); V217.ui(w); WorkModeTests.ui(w)
+        V25.ui(w); V26.ui(w); V28.ui(w); V292.ui(w); V210.ui(w); V211.ui(w); V213.ui(w); PageExperienceTests.ui(w); V216.ui(w); V217.ui(w); WorkModeTests.ui(w); V219Tests.ui(w)
         UIState.shared.menuBar = false
         check(StatusBar.shared.item == nil && mon.interval == 0, "关闭菜单栏图标后停止采样")
         check(Actions.loginEnabled == loginBefore, "测试全程没有改动登录项")

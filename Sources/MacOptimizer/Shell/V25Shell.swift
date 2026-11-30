@@ -286,7 +286,7 @@ final class Shell: ObservableObject {
         }
         if cmd, let c = e.charactersIgnoringModifiers, c == "k" { openActions(); return true }
         if cmd, let c = e.charactersIgnoringModifiers, let n = Int(c), (1...9).contains(n) {
-            let list = navPages.filter { $0.group != "设置" }
+            let list = SidebarCatalog.shortcutPages(SidebarStore.shared.layout)
             if list.indices.contains(n - 1) {
                 Nav.shared.sel = list[n - 1].id
                 UIState.shared.openMain()
@@ -335,7 +335,8 @@ final class KeyView: NSView {
 // MARK: - 侧栏
 struct Sidebar: View {
     @Binding var sel: Page
-    func item(_ p: NavPage) -> some View {
+    @ObservedObject var tools = SidebarStore.shared
+    func item(_ p: NavPage, pinned: Bool) -> some View {
         let on = sel == p.id
         return Button { sel = p.id } label: {
             HStack(spacing: 8) {
@@ -353,6 +354,7 @@ struct Sidebar: View {
                 .fill(on ? AnyShapeStyle(Color.primary.opacity(0.07)) : AnyShapeStyle(Color.clear)))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
+        .accessibilityIdentifier(pinned ? "sidebar.pin.\(p.id.storageKey)" : "sidebar.item.\(p.id.storageKey)")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -365,9 +367,11 @@ struct Sidebar: View {
             }.padding(.horizontal, 10).padding(.top, 46).padding(.bottom, 14)
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 1) {
-                    ForEach(navGroups, id: \.self) { g in
-                        SectionLabel(text: g)
-                        ForEach(navPages.filter { $0.group == g }) { item($0) }
+                    let sections = SidebarCatalog.sections(tools.layout)
+                    ForEach(sections) { section in
+                        SectionLabel(text: section.title == "收藏" ? L.text("收藏", "Favorites") : section.title)
+                            .accessibilityIdentifier(section.title == "收藏" ? "sidebar.favorites" : "sidebar.group.\(section.title)")
+                        ForEach(section.pages) { item($0, pinned: section.title == "收藏") }
                     }
                 }.padding(.horizontal, 8)
             }
@@ -606,6 +610,7 @@ struct SettingsPage: View {
     @State private var monitor: Any?
     @State private var hkTick = 0   // 录制后刷新各槽位的键位文字与失败状态
     @State private var loginError: String?
+    @ObservedObject var sidebar = SidebarStore.shared
 
     var body: some View {
         // 2.17：快捷键行增加后页面加高，按规范改为「摘要不滚动、详情局部滚动」
@@ -661,6 +666,7 @@ struct SettingsPage: View {
                             .toggleStyle(.switch).controlSize(.small).labelsHidden().accessibilityIdentifier("set.dock")
                     }
                 }.padding(6).card()
+                sidebarEditor
                 VStack(spacing: 1) {
                     row("关于", "info.circle", "Mac 一键优化 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")", "纯本地运行，不上传任何数据") {
                         Button("介绍页") { NSWorkspace.shared.open(URL(string: "https://yostyang.github.io/mac-optimizer/")!) }
@@ -682,6 +688,56 @@ struct SettingsPage: View {
             }
         }
         .onDisappear { stop() }
+    }
+
+    var sidebarEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L.text("侧栏工具", "Sidebar tools")).font(DS.body(.semibold))
+            Text(L.text("收藏的工具会出现在侧栏顶部。上下箭头只在同一组里调整顺序。设置始终留在最后。", "Favorite tools appear at the top of the sidebar. The arrows reorder a tool inside its own group. Settings stays last."))
+                .font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
+            if !sidebar.layout.favorites.isEmpty {
+                Text(L.text("收藏", "Favorites")).font(DS.cap()).foregroundColor(DS.text.secondary)
+                ForEach(sidebar.layout.favorites, id: \.self) { key in
+                    if let page = SidebarCatalog.page(key) {
+                        HStack(spacing: 8) {
+                            Text(page.title).font(DS.body()).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Button(L.text("上移", "Up")) { sidebar.moveFavorite(key, by: -1) }
+                                .font(DS.sub()).buttonStyle(.plain)
+                                .accessibilityIdentifier("sidebar.pinup.\(key)")
+                            Button(L.text("下移", "Down")) { sidebar.moveFavorite(key, by: 1) }
+                                .font(DS.sub()).buttonStyle(.plain)
+                                .accessibilityIdentifier("sidebar.pindown.\(key)")
+                        }
+                    }
+                }
+            }
+            ForEach(navGroups.filter { $0 != "设置" }, id: \.self) { group in
+                Text(group).font(DS.cap()).foregroundColor(DS.text.secondary)
+                ForEach(SidebarCatalog.pages(in: group, layout: sidebar.layout)) { page in
+                    let key = page.id.storageKey
+                    let pinned = sidebar.layout.favorites.contains(key)
+                    HStack(spacing: 8) {
+                        Text(page.title).font(DS.body()).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Button(pinned ? L.text("已收藏", "Favorited") : L.text("收藏", "Favorite")) { sidebar.toggleFavorite(key) }
+                            .font(DS.sub()).buttonStyle(.plain)
+                            .accessibilityIdentifier("sidebar.fav.\(key)")
+                        Button(L.text("上移", "Up")) { sidebar.move(key, by: -1) }
+                            .font(DS.sub()).buttonStyle(.plain)
+                            .accessibilityIdentifier("sidebar.up.\(key)")
+                        Button(L.text("下移", "Down")) { sidebar.move(key, by: 1) }
+                            .font(DS.sub()).buttonStyle(.plain)
+                            .accessibilityIdentifier("sidebar.down.\(key)")
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sidebar.editor")
     }
 
     func row<T: View>(_ group: String, _ symbol: String, _ title: String, _ sub: String, @ViewBuilder trailing: () -> T) -> some View {

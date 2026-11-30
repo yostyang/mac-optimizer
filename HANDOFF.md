@@ -1,6 +1,6 @@
 # Mac 一键优化 · 开发交接
 
-更新：2026-11-30 · 代码版本 **2.18.0（47，未发布）** · 已发布最新版 **2.17.1（46）** · 最低系统 macOS 13（各版本内容见文末分节，最新在最后）
+更新：2026-11-30 · 代码版本 **2.19.0（49，未发布）** · 已发布最新版 **2.18.0（48）** · 最低系统 macOS 13（各版本内容见文末分节，最新在最后）
 
 界面规则的现行入口是 [docs/ui-spec-2.16.md](docs/ui-spec-2.16.md)：颜色、字号、内边距、布局门槛、对比度口径和 N1–N10 状态都记在那里；本文只讲怎么跑起来和每个版本的实现细节。
 
@@ -18,7 +18,7 @@
 ./measure.sh        # 菜单栏常驻 / 面板打开时的 CPU 与内存（需真机，见 §7）
 ```
 
-- 纯 `swiftc`，没有 Xcode 工程。2.14 起 `build.sh` 自动收集目录下全部 `*.swift`（排除 `ChargeHelper.swift`、`icon.swift`、`MeasureWindows.swift`），新增文件不用再登记；两个架构并行编译。**新文件按功能命名**（例如 `ChargeSummary.swift`），不要再新建 `V2xx.swift`。
+- 纯 `swiftc`，没有 Xcode 工程。2.19 起源码在 `Sources/`（`MacOptimizer`、`MacOptimizerTests`、`ChargeHelper`、`Tools`），`Package.swift` 描述主程序模块。`build.sh` 仍自动收集 `Sources` 下的 `*.swift`（排除助手入口、`icon.swift`、`MeasureWindows.swift`，发布版再排除 `*Tests.swift`），新增文件不用再登记；两个架构并行编译。**新文件按功能命名**（例如 `ChargeSummary.swift`），不要再新建 `V2xx.swift`。`test.sh`、`install-local.sh`、`release.sh` 的用法不变。
 - 本机 Swift 6.4 编译时 SwiftUI 宏插件受限，`build.sh` 需要 `SWIFTFLAGS=-disable-sandbox`；`test.sh` 会继承这个环境变量：
   ```bash
   SWIFTFLAGS=-disable-sandbox ./test.sh
@@ -390,7 +390,13 @@
 在现有分区上加两件事，不重做自定义比例、1:2:1 的 25/50/25、栏内上下拆分（≥20%）和 ⇧ 拖动。
 
 - **工作模式**：`WorkMode.swift` / `WorkModeView.swift`。只保存用户勾选的窗口（bundle id，没有 bundle id 时用应用名）及其相对所在显示器可用区域的位置和大小，键 `work.layouts.v1`。恢复必须先预览；确认时再核对一次。显示器不在当前排列、窗口放不进现在的可用区域、应用没开、窗口标题对不上或有多个同名窗口、窗口不可移动，都会跳过并写明原因。能放的照放。不启动应用，不退出任何应用。保存、删除、重命名和这次窗口移动各自可以撤销一步。
-- **应用默认分区**：`AppZones.swift`。一个应用在一块屏幕上指定一个区（栏 + 整栏 / 上 / 下），键 `split.appZones.v1`。右栏已经上下拆分时，两个应用可以分别放上半区和下半区。同一个区只放一个窗口，不自动叠放三个及以上，也不做更细的多窗口角色。同一应用只移动最前面的窗口。没打开的应用跳过，不启动。
+- **应用默认分区**：`AppZones.swift`。一个应用在一块屏幕上指定一个区（栏 + 整栏 / 上 / 下），键 `split.appZones.v1`。右栏已经上下拆分时，两个应用可以分别放上半区和下半区。2.18 的记录没有 `role` / `joinsStack`，读出来仍是最前面的窗口、不叠放。没打开的应用跳过，不启动。
+
+## 2.19（叠放、侧栏、目录）
+
+- **窗口角色与叠放**：`ZoneStack.swift`、`ZoneTabBar.swift`。同一应用可以按最前面的窗口、第 n 扇或窗口标题分别指定。把另一扇窗口放进已经有窗口的区时，这些指定的 `joinsStack` 变为 true，计划把它们放到同一个矩形。三扇及以上都支持。区底部的标签只把对应窗口提到前面（辅助功能 raise），不改其他人的位置，不启动、不退出。没有 `joinsStack` 的旧指定仍是一区一窗。带鱼屏模板仍是 1:2:1（25/50/25）。⇧ 拖动和右栏上下拆分没有改。
+- **侧栏**：`SidebarTools.swift`，键 `sidebar.tools.v1`。收藏出现在顶部，排序只在原来的分组里。设置不能收藏，也不能挪走。空设置时分组、顺序和 ⌘1–9 与 `navPages` 一致。
+- **目录**：生产代码在 `Sources/MacOptimizer/`，测试在 `Sources/MacOptimizerTests/`，助手入口在 `Sources/ChargeHelper/`，`icon.swift` 与 `MeasureWindows.swift` 在 `Sources/Tools/`。仍是一次 `swiftc` 编成一个模块，所以没有改访问级别。`safety-tests.sh`、`fontlint.sh`、`statelint.sh`、`measure.sh` 按文件名查找，不再假设源码在仓库根目录。
 - 搜索「工作模式」会打开预览，不会直接移动。分区页用 `PageScaffold`：标题在摘要里，模板、工作模式和默认分区在下面滚动。
 - 新界面字符串中英都有（`L`，测试可强制语言）。截图 `work218-light/dark` 与 `work218-en-light/dark`。
 - 自检在 `WorkModeTests`。真机的界面交互、离屏截图和实际窗口移动要在用户的 Mac 上跑 `SWIFTFLAGS=-disable-sandbox ./test.sh`。本环境不是 Mac，没有编译、没有安装。

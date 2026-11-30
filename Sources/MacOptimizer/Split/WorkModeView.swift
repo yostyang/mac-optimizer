@@ -12,6 +12,7 @@ final class WorkController: ObservableObject {
     @Published var pickedApp: String?
     @Published var restorePlan: WorkPlan?
     @Published var zoneSteps: [AppZonePlanner.Step]?
+    @Published var stacks: [ZoneStack] = []
     @Published var notice = ""
     @Published var zoneNotice = ""
     @Published var undoMoveLabel = ""
@@ -75,6 +76,7 @@ final class WorkController: ObservableObject {
             self.moveUndo = flags.13
             self.restorePlan = nil
             self.zoneSteps = nil
+            self.stacks = []
             self.refresh()
         }
     }
@@ -235,22 +237,37 @@ final class WorkController: ObservableObject {
         let result = WorkApply.undo(items, mover: mover)
         notice = WorkApply.undoSummary(restored: result.restored, skipped: result.skipped, en: L.en)
         zoneNotice = notice
+        stacks = []
+        ZoneTabOverlay.show([])
         revision += 1
         return notice
     }
 
     @discardableResult
-    func assign(appKey: String, name: String, display: SplitDisplay, column: Int, half: AppZoneHalf) -> String {
+    func assign(appKey: String, name: String, display: SplitDisplay, column: Int, half: AppZoneHalf, role: WindowRole = .front) -> String {
         var all = zoneStore.all()
         let previous = all
-        let zone = AppZone(appKey: appKey, appName: name, displayUUID: display.uuid, displayName: display.name, column: column, half: half)
+        var zone = AppZone(appKey: appKey, appName: name, displayUUID: display.uuid, displayName: display.name, column: column, half: half, role: role)
+        let others = all.filter { $0.id != zone.id && $0.displayUUID == zone.displayUUID && $0.column == zone.column && $0.half == zone.half }
+        if !others.isEmpty {
+            zone.joinsStack = true
+            for index in all.indices where all[index].displayUUID == zone.displayUUID && all[index].column == zone.column && all[index].half == zone.half {
+                all[index].joinsStack = true
+            }
+        }
         if let i = all.firstIndex(where: { $0.id == zone.id }) { all[i] = zone } else { all.append(zone) }
         guard zoneStore.write(all) else {
             zoneNotice = L.text("没能写入设置，分区指定没有保存。", "Could not save the zone assignment.")
             return zoneNotice
         }
         rememberZones(previous, label: L.text("撤销「\(name)」的分区指定", "Undo \(name)'s zone assignment"))
-        zoneNotice = L.text("已把「\(name)」指定到这个区。还没有移动窗口，可以撤销这次指定。", "Assigned \(name) to this zone. No window has moved. You can undo this assignment.")
+        if zone.joinsStack {
+            zoneNotice = L.text("已把「\(name)」叠进这个区。还没有移动窗口。确认应用后，可以用区底部的标签切换。", "Stacked \(name) into this zone. No window has moved. After you apply, the tab bar at the bottom of the zone switches among them.")
+        } else if role != .front {
+            zoneNotice = L.text("已把「\(name)」的\(role.text(en: false))指定到这个区。还没有移动窗口，可以撤销这次指定。", "Assigned \(role.text(en: true)) of \(name) to this zone. No window has moved. You can undo this assignment.")
+        } else {
+            zoneNotice = L.text("已把「\(name)」指定到这个区。还没有移动窗口，可以撤销这次指定。", "Assigned \(name) to this zone. No window has moved. You can undo this assignment.")
+        }
         revision += 1
         return zoneNotice
     }
@@ -305,6 +322,7 @@ final class WorkController: ObservableObject {
         }
         stagedZoneDisplay = displayUUID
         zoneSteps = steps
+        syncStacks(from: steps)
         zoneNotice = AppZonePlanner.summary(steps, en: L.en)
         revision += 1
         return zoneNotice
@@ -327,6 +345,11 @@ final class WorkController: ObservableObject {
         stagedZoneDisplay = nil
         zoneSteps = steps
         let outcome = AppZoneApply.apply(steps: steps, mover: mover)
+        syncStacks(from: steps)
+        if let raiser = mover as? ZoneWindowRaising {
+            for stack in stacks { _ = raiser.raise(id: stack.selectedID) }
+        }
+        ZoneTabOverlay.show(stacks)
         if !outcome.undo.isEmpty {
             moveUndo = outcome.undo
             undoMoveLabel = L.text("撤销这次分区", "Undo this placement")
@@ -334,6 +357,36 @@ final class WorkController: ObservableObject {
         zoneNotice = outcome.lines.joined(separator: L.en ? " " : "")
         revision += 1
         return zoneNotice
+    }
+
+    /// 点底部标签：只把这扇已经打开的窗口提到前面，不改别人的位置，不启动、不退出。
+    @discardableResult
+    func selectTab(_ windowID: UInt32, in stackID: String) -> String {
+        guard let index = stacks.firstIndex(where: { $0.id == stackID }), let next = stacks[index].selecting(windowID), ZoneTabSwitch.windowToRaise(windowID, in: stacks[index]) != nil else {
+            zoneNotice = L.text("这个标签已经不在了。没有移动窗口，也没有启动应用。", "That tab is gone. No window was moved, and no app was launched.")
+            return zoneNotice
+        }
+        guard let raiser = mover as? ZoneWindowRaising, raiser.raise(id: windowID) else {
+            zoneNotice = L.text("没能把这个窗口切到前面。位置没有改，也没有退出任何应用。", "Could not bring that window forward. Positions were not changed, and no app was quit.")
+            return zoneNotice
+        }
+        stacks[index] = next
+        ZoneTabOverlay.show(stacks)
+        let tab = next.tabs.first { $0.windowID == windowID }
+        let name = tab?.label(en: L.en) ?? ""
+        zoneNotice = L.text("已切换到「\(name)」。窗口仍在这个区里。", "Switched to “\(name)”. The window stays in this zone.")
+        revision += 1
+        return zoneNotice
+    }
+
+    private func syncStacks(from steps: [AppZonePlanner.Step]) {
+        let built = ZoneStackBuilder.stacks(from: steps, live: listing.liveWindows())
+        stacks = built.map { fresh in
+            guard let old = stacks.first(where: { $0.id == fresh.id }), fresh.tabs.contains(where: { $0.windowID == old.selectedID }) else { return fresh }
+            var copy = fresh
+            copy.selectedID = old.selectedID
+            return copy
+        }
     }
 
     func commandItems(_ q: String) -> [CmdItem] {
@@ -385,6 +438,7 @@ final class WorkController: ObservableObject {
         pickedApp = nil
         restorePlan = nil
         zoneSteps = nil
+        stacks = []
         notice = ""
         zoneNotice = ""
         undoMoveLabel = ""
@@ -525,11 +579,12 @@ struct WorkFeatures: View {
         let weights = work.prefsProvider().weights(display.uuid)
         let rows = work.prefsProvider().rowPercents(display.uuid)
         let names = weights.map { SplitNames.names(columns: SplitNames.columns(weights: $0), rows: rows) } ?? []
-        let assigned = Dictionary(work.zoneStore.forDisplay(display.uuid).map { ($0.appKey, $0) }, uniquingKeysWith: { _, latest in latest })
+        let savedZones = work.zoneStore.forDisplay(display.uuid)
+        let assigned = Dictionary(savedZones.filter { if case .front = $0.role { return true }; return false }.map { ($0.appKey, $0) }, uniquingKeysWith: { _, latest in latest })
         return VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: L.text("应用默认分区", "Default app zones"))
-            Text(L.text("把常用应用指定到一个区。例如浏览器放左侧或中间，微信放右侧；右栏已上下拆分时，两个应用可以分别放上半区和下半区。同一个区只放一个窗口。不会启动没打开的应用，也不会退出任何应用。",
-                        "Assign an app to one zone. Browsers can go on the left or in the middle, and WeChat on the right. If the right column is split, two apps can use its upper and lower halves. One window per zone. Apps that are not open are not launched, and no app is quit."))
+            Text(L.text("把常用应用指定到一个区。例如浏览器放左侧或中间，微信放右侧；右栏已上下拆分时，可以分别放上半区和下半区。同一个应用的多扇窗口可以分别指定。再放进已有窗口的区时会叠在一起，区底部有标签用来切换。不会启动没打开的应用，也不会退出任何应用。",
+                        "Assign an app to one zone. Browsers can go on the left or in the middle, and WeChat on the right. If the right column is split, the upper and lower halves can be assigned separately. Extra windows of the same app can each get a zone. Dropping another window into an occupied zone stacks them, and a tab bar at the bottom of the zone switches among them. Apps that are not open are not launched, and no app is quit."))
                 .font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
             if weights == nil || names.isEmpty {
                 StateLine(kind: .unknown, text: L.text("这块屏幕还没选分区", "This display has no split layout yet"),
@@ -563,6 +618,7 @@ struct WorkFeatures: View {
                             }
                             Button(L.text("取消指定", "Clear assignment")) { _ = work.clearAssignment(appKey: row.key, displayUUID: display.uuid) }
                                 .accessibilityIdentifier("zone.clear")
+                            roleRows(row, names: names, rows: rows, weights: weights)
                         }
                     }
                 }
@@ -594,9 +650,45 @@ struct WorkFeatures: View {
                 Text(work.zoneNotice).font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("zone.notice")
             }
+            ForEach(work.stacks) { stack in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L.text("\(stack.zoneName) · 底部标签", "\(stack.zoneName) · tabs")).font(DS.sub()).foregroundColor(DS.text.secondary)
+                    ZoneTabBarView(stack: stack) { id in _ = work.selectTab(id, in: stack.id) }
+                }
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("zone.section")
+    }
+
+    @ViewBuilder
+    private func roleRows(_ row: WorkController.AppRow, names: [String], rows: [[Int]], weights: [CGFloat]?) -> some View {
+        let wins = work.windows.filter { $0.appKey == row.key }
+        if wins.count > 1, let weights {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L.text("其余窗口", "Other windows")).font(DS.cap()).foregroundColor(DS.text.secondary)
+                ForEach(Array(wins.enumerated()), id: \.element.id) { ordinal, win in
+                    if ordinal > 0 {
+                        let role: WindowRole = win.title.isEmpty ? .ordinal(ordinal) : .title(win.title)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(win.title.isEmpty ? role.text(en: L.en) : win.title).font(DS.sub()).lineLimit(1)
+                            HStack(spacing: 6) {
+                                ForEach(names.indices, id: \.self) { i in
+                                    Button(names[i]) {
+                                        guard let address = AppZonePlanner.address(index: i, columns: weights.count, rows: rows) else { return }
+                                        _ = work.assign(appKey: row.key, name: row.name, display: display, column: address.column, half: address.half, role: role)
+                                    }
+                                    .font(DS.sub())
+                                    .accessibilityIdentifier("zone.win.\(win.id).pick.\(i)")
+                                    .accessibilityLabel(names[i])
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("zone.win.\(win.id)")
+                    }
+                }
+            }
+        }
     }
 
     private func zoneSubtitle(_ row: WorkController.AppRow, _ zone: AppZone?, names: [String]) -> String {
@@ -691,9 +783,17 @@ struct WorkFeatureGallery: View {
             Text(english ? "Chrome · Middle 1/2 · Running" : "Chrome · 中间 1/2 · 正在运行").font(DS.body()).contrastTarget("work218.zoneMid")
             Text(english ? "WeChat · Right 1/4 upper · Running" : "微信 · 右侧 1/4 上方 · 正在运行").font(DS.body()).contrastTarget("work218.zoneTop")
             Text(english ? "Notes · Right 1/4 lower · Not open, will not launch" : "备忘录 · 右侧 1/4 下方 · 未打开，不会启动").font(DS.body()).contrastTarget("work218.zoneBot")
-            Text(english ? "One window per zone. Three or more windows are not stacked." : "一个区只放一个窗口，不会把三个及以上的窗口叠在一起。")
+            Text(english ? "Three or more windows can share one zone. A tab bar at the bottom of the zone switches among them." : "三扇及以上的窗口可以叠在同一个区。区底部的标签用来切换。")
                 .font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
                 .contrastTarget("work218.zoneNote")
+            ZoneTabBarView(stack: ZoneStack(displayUUID: "M", zoneIndex: 2, zoneName: english ? "Right 1/4 upper" : "右侧 1/4 上方",
+                                             rect: CGRect(x: 0, y: 0, width: 360, height: 400),
+                                             tabs: [
+                                                ZoneTab(windowID: 1, appKey: "com.tencent.xinWeChat", app: english ? "WeChat" : "微信", title: english ? "File Transfer" : "文件传输助手", role: .front),
+                                                ZoneTab(windowID: 2, appKey: "ru.keepcoder.Telegram", app: "Telegram", title: "Work", role: .front),
+                                                ZoneTab(windowID: 3, appKey: "com.tencent.qq", app: "QQ", title: english ? "Messages" : "消息", role: .front),
+                                             ], selectedID: 1)) { _ in }
+                .contrastTarget("work218.tabs")
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
