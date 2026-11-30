@@ -92,10 +92,13 @@ enum V219Tests {
         let c = WorkController(listing: world, mover: world, defaults: ud)
         c.screensProvider = { FakeScreens([screen], 900) }
         c.prefsProvider = { prefs }
+        // 上面用同一套设置写过一条旧的「最前面窗口」记录。这里先清掉，否则它也会被算进叠放。
+        T.check(c.zoneStore.write([]), "开始叠放前清掉前面留下的分区记录")
         _ = c.assign(appKey: docs.appKey, name: "Chrome", display: screen, column: 1, half: .whole, role: .title("Docs"))
         _ = c.assign(appKey: docs.appKey, name: "Chrome", display: screen, column: 1, half: .whole, role: .title("Mail"))
         _ = c.assign(appKey: docs.appKey, name: "Chrome", display: screen, column: 1, half: .whole, role: .title("Calendar"))
-        T.check(c.zoneStore.all().filter(\.joinsStack).count == 3, "再放进已有窗口的区时，这几条指定都会叠放")
+        let stackedZones = c.zoneStore.all()
+        T.check(stackedZones.count == 3 && stackedZones.allSatisfy(\.joinsStack), "再放进已有窗口的区时，这几条指定都会叠放")
         T.check(c.confirmZones().contains("先预览") && world.moves.isEmpty, "叠放也要先预览")
         _ = c.stageZones(displayUUID: "M")
         let framesBefore = world.frames
