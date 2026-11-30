@@ -1,6 +1,6 @@
 # Mac 一键优化 · 开发交接
 
-更新：2026-11-14 · 代码版本 **2.16.0（42，已发布）** · 最低系统 macOS 13（各版本内容见文末分节，最新在最后）
+更新：2026-11-30 · 代码版本 **2.18.0（47，未发布）** · 已发布最新版 **2.17.1（46）** · 最低系统 macOS 13（各版本内容见文末分节，最新在最后）
 
 界面规则的现行入口是 [docs/ui-spec-2.16.md](docs/ui-spec-2.16.md)：颜色、字号、内边距、布局门槛、对比度口径和 N1–N10 状态都记在那里；本文只讲怎么跑起来和每个版本的实现细节。
 
@@ -299,7 +299,7 @@
 - 截图测试新增 `trio-gallery`（各种设置下的图标）、`trio-settings`、`trio-panel`，供人工查看。
 
 
-## 2026-11-11 · 2.12.0（35）可读性 P0（分支 v2.12，未发布）
+## 2026-11-11 · 2.12.0（35）可读性 P0（已随 v2.12.0 发布）
 
 依据《视觉与交互优化方案》P0，代码在 `V25Design.swift`（令牌）、`V211Trio.swift`（电池符号）、`V212Tests.swift`（静态对比度与图标检查）。
 
@@ -311,7 +311,7 @@
 - 颜色变化会让黄金图比对失败，属于预期：用户放行后 `./test.sh --approve` 重拍，再跑一次 `./test.sh` 确认。
 
 
-## 2026-11-11 · 2.13.0（36）结构与密度 P1（分支 v2.13，未发布）
+## 2026-11-11 · 2.13.0（36）结构与密度 P1（已随 v2.13.1 发布）
 
 依据《视觉与交互优化方案》P1，新代码在 `V213.swift`、`V213Tests.swift`、`fontlint.sh`。用户 11/11 23:15 确认改两条测试门槛（见 §1、§5）：A「整页不滚」→「摘要不滚、详情局部滚动 + 说明字 ≥ 12 pt」；B 面板指标卡下限 96 → 72、默认内容 ≤ 810 pt（2.13.1，进程默认展开，正式测试实测 803）、矮屏必须能滚。其余门槛不变。
 
@@ -325,7 +325,7 @@
 - 黄金图：实时监控与面板结构改变，`./test.sh --approve` 重拍后再跑一遍验证。
 
 
-## 2026-11-12 · 2.14.0（38）补齐页面体验（分支 v2.14，未发布）
+## 2026-11-12 · 2.14.0（38）补齐页面体验（已随 v2.14.0 发布）
 
 对应 `docs/BACKLOG.md` 的 2.14 小节（含测试门槛与页面状态矩阵）。新文件按功能命名：`ChargeSummary.swift`、`DisplayKind.swift`、`SplitRatioEditor.swift`、`CleanFooter.swift`、`PageExperienceTests.swift`、`statelint.sh`。
 
@@ -344,7 +344,7 @@
 
 六项修复见 `docs/safety-review-fixes.md`。完整自检 990/0、交互 196/0、截图 156/0；CI 和本机升级完成。助手代码有变，真机在系统重新允许后台项目后恢复，原充电设置保留。发布与哈希回核见 `docs/release-validation-v2.15.1.md`。
 
-## 2026-11-14 · 2.16.0（42）可读性与操作闭环（分支 feature/2.16.0，未发布）
+## 2026-11-14 · 2.16.0（42）可读性与操作闭环（已随 v2.16.0 发布）
 
 依据《Mac一键优化_PRD_V2.16.0.md》的 N1–N10。规范入口是 `docs/ui-spec-2.16.md`。新文件：`ContrastGate.swift`、`ContrastTests.swift`、`BatteryLevel.swift`、`RecordsHistory.swift`、`SplitZones.swift`、`FooterContext.swift`、`V216Tests.swift`。
 
@@ -383,4 +383,14 @@
 ### 本机验证
 `SWIFTFLAGS=-disable-sandbox ./test.sh`（macOS 27.2.1，解锁并加 `caffeinate`）：自检 1063、界面交互 205、截图 175、对比度 72 通过 0 失败 0 未验收、字号 2、页面状态 1，全部 0 失败；基准图差异 ≤ 0.13%，未重拍。回归中发现并修掉 `SplitPrefs.setCustom` 先写栏宽后读旧上下比例的问题（加栏或拖动调宽会静默清掉上下拆分），并更新一条过时的外设朗读断言。代理进程无法注册 WindowServer，GUI 用例只能在本机 Terminal 运行；锁屏会让「测试窗口就绪」前置检查失败，不作为结果。助手源码未变，复用已签名助手 `7fa85c04f483b64d`。详见 `docs/release-validation-v2.16.0.md`。
 
-已发布 [v2.16.0](https://github.com/yostyang/mac-optimizer/releases/tag/v2.16.0)（最新版本）：标签目标提交 `6e0924e`，DMG `Mac-Optimizer-2.16.0.dmg` 6,825,626 字节，SHA-256 `2a7bf76bd80db82a62c52584029c506878fdeae7a5dadfaf3a7053102b91ebd6`，Release 同时提供 `.sha256`。本机安装的仍是 2.15.1，需要时运行 `./install-local.sh`。
+已发布 [v2.16.0](https://github.com/yostyang/mac-optimizer/releases/tag/v2.16.0)：标签目标提交 `6e0924e`，DMG `Mac-Optimizer-2.16.0.dmg` 6,825,626 字节，SHA-256 `2a7bf76bd80db82a62c52584029c506878fdeae7a5dadfaf3a7053102b91ebd6`，Release 同时提供 `.sha256`。这不是当前最新发布；最新发布是 v2.17.1（46）。本机需要时运行 `./install-local.sh`。
+
+## 2026-11-30 · 2.18.0（47）工作模式与应用默认分区（未发布）
+
+在现有分区上加两件事，不重做自定义比例、1:2:1 的 25/50/25、栏内上下拆分（≥20%）和 ⇧ 拖动。
+
+- **工作模式**：`WorkMode.swift` / `WorkModeView.swift`。只保存用户勾选的窗口（bundle id，没有 bundle id 时用应用名）及其相对所在显示器可用区域的位置和大小，键 `work.layouts.v1`。恢复必须先预览；确认时再核对一次。显示器不在当前排列、窗口放不进现在的可用区域、应用没开、窗口标题对不上或有多个同名窗口、窗口不可移动，都会跳过并写明原因。能放的照放。不启动应用，不退出任何应用。保存、删除、重命名和这次窗口移动各自可以撤销一步。
+- **应用默认分区**：`AppZones.swift`。一个应用在一块屏幕上指定一个区（栏 + 整栏 / 上 / 下），键 `split.appZones.v1`。右栏已经上下拆分时，两个应用可以分别放上半区和下半区。同一个区只放一个窗口，不自动叠放三个及以上，也不做更细的多窗口角色。同一应用只移动最前面的窗口。没打开的应用跳过，不启动。
+- 搜索「工作模式」会打开预览，不会直接移动。分区页用 `PageScaffold`：标题在摘要里，模板、工作模式和默认分区在下面滚动。
+- 新界面字符串中英都有（`L`，测试可强制语言）。截图 `work218-light/dark` 与 `work218-en-light/dark`。
+- 自检在 `WorkModeTests`。真机的界面交互、离屏截图和实际窗口移动要在用户的 Mac 上跑 `SWIFTFLAGS=-disable-sandbox ./test.sh`。本环境不是 Mac，没有编译、没有安装。

@@ -176,9 +176,13 @@ enum ContextActions {
         case .clean:
             return [CmdAction(title: "重新扫描", short: "扫描", group: pageGroup, run: { CleanStore.shared.scan() })]
         case .split:
-            return SplitController.commands("分区").flatMap { $0.actions }.map { a in
+            var acts = SplitController.commands("分区").flatMap { $0.actions }.map { a in
                 CmdAction(title: a.title, short: a.short, hint: a.hint, destructive: a.destructive, group: "分区", run: a.run)
             }
+            acts += WorkController.shared.commandItems("工作模式").map { item in
+                CmdAction(title: item.title, hint: "↵", group: "工作模式", run: { item.primary?.run() })
+            }
+            return acts
         default:
             return []
         }

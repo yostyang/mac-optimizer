@@ -173,6 +173,7 @@ enum MOTests {
         PageExperienceTests.tests()
         V216.tests()
         V217.tests()
+        WorkModeTests.tests()
         sec("持久化")
         let d = UserDefaults(suiteName: "mo-selftest")!; d.removePersistentDomain(forName: "mo-selftest")
         var bs = BatterySettings(); bs.alertsOn = true; bs.lowThresholds = [3, 20, 80]; bs.sounds["low"] = "Funk"; bs.save(d)
@@ -485,6 +486,7 @@ enum MOTests {
         V213.snapshots(out)
         PageExperienceTests.snapshots(out)
         V216.snapshots(out)
+        WorkModeTests.snapshots(out)
         // v1.8 / v1.9 新页截图（只做布局检查，不做黄金图比对）
         // 改动记录用固定样例：不随本机真实记录的多少而变（记录多了页面本来就该滚动）
         let realChanges = ChangeLog.shared.records
@@ -505,7 +507,11 @@ enum MOTests {
         let splitUD = UserDefaults(suiteName: splitSuite)!; splitUD.removePersistentDomain(forName: splitSuite)
         sc.prefs = SplitPrefs(splitUD); sc.prefs.setCustom([25, 25, 25, 25], for: "S1"); sc.prefs.setRows([1, 2, 2, 1], for: "S1"); sc.driver = FakeDriver()
         sc.screens = FakeScreens([SplitDisplay(uuid: "S1", name: "内建显示器", visible: CGRect(x: 0, y: 0, width: 1728, height: 1079), scale: 2)], 1117)
-        defer { CleanStore.shared.records = realClean; sc.prefs = realPrefs; sc.screens = realScreens; sc.driver = realDriver; splitUD.removePersistentDomain(forName: splitSuite) }
+        let workSuite = "mo.snapshot.work.\(getpid())"
+        let workUD = UserDefaults(suiteName: workSuite)!; workUD.removePersistentDomain(forName: workSuite)
+        let workWorld = FakeWorkWorld()
+        let restoreWork = WorkController.shared.beginTest(listing: workWorld, mover: workWorld, defaults: workUD)
+        defer { CleanStore.shared.records = realClean; sc.prefs = realPrefs; sc.screens = realScreens; sc.driver = realDriver; splitUD.removePersistentDomain(forName: splitSuite); restoreWork(); workUD.removePersistentDomain(forName: workSuite) }
         for (mode, ap) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSApp.appearance = NSAppearance(named: ap)
             var powerSnapshot = fixture(); powerSnapshot.charging = false; powerSnapshot.onAC = true
@@ -729,7 +735,7 @@ enum MOTests {
         v22UI(w)
         v23UI(w)
         v24UI(w)
-        V25.ui(w); V26.ui(w); V28.ui(w); V292.ui(w); V210.ui(w); V211.ui(w); V213.ui(w); PageExperienceTests.ui(w); V216.ui(w); V217.ui(w)
+        V25.ui(w); V26.ui(w); V28.ui(w); V292.ui(w); V210.ui(w); V211.ui(w); V213.ui(w); PageExperienceTests.ui(w); V216.ui(w); V217.ui(w); WorkModeTests.ui(w)
         UIState.shared.menuBar = false
         check(StatusBar.shared.item == nil && mon.interval == 0, "关闭菜单栏图标后停止采样")
         check(Actions.loginEnabled == loginBefore, "测试全程没有改动登录项")

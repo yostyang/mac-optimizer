@@ -443,13 +443,16 @@ struct SplitPage: View {
     var body: some View {
         let ds = c.screens.displays
         let trusted = c.driver.trusted()
-        VStack(alignment: .leading, spacing: 12) {
-            PageHeader(title: "桌面分区", sub: "为每块屏幕选模板，再用 ⌘K 把前台窗口放进分区") { EmptyView() }
-            if !trusted {
-                StateLine(kind: .unknown, text: "需要“辅助功能”权限才能移动窗口", detail: "未授权时分区命令不可用；授权后回到这里即可使用。",
-                          actions: [StateAction(title: "打开系统设置", symbol: "gearshape") { SplitController.openAXSettings() }], id: "split.grant")
-                    .padding(10).background(RoundedRectangle(cornerRadius: DS.r.card).fill(warn.opacity(0.1)))
+        PageScaffold(spacing: 12, padding: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                PageHeader(title: "桌面分区", sub: "为每块屏幕选模板，再用 ⌘K 把前台窗口放进分区") { EmptyView() }
+                if !trusted {
+                    StateLine(kind: .unknown, text: "需要“辅助功能”权限才能移动窗口", detail: "未授权时分区命令不可用；授权后回到这里即可使用。",
+                              actions: [StateAction(title: "打开系统设置", symbol: "gearshape") { SplitController.openAXSettings() }], id: "split.grant")
+                        .padding(10).background(RoundedRectangle(cornerRadius: DS.r.card).fill(warn.opacity(0.1)))
+                }
             }
+        } details: {
             HStack(alignment: .top, spacing: 12) {
                 VStack(spacing: 2) {
                     ForEach(ds, id: \.uuid) { d in
@@ -462,8 +465,7 @@ struct SplitPage: View {
                     detail(d).id(tick)
                 } else { StateLine(kind: .empty, text: "没有检测到显示器", actions: [.refresh { tick += 1 }], id: "split.state") }
             }
-            Spacer()
-        }.padding(20)
+        }
     }
     @ViewBuilder func detail(_ d: SplitDisplay) -> some View {
         let cur = c.prefs.template(d.uuid)
@@ -490,6 +492,7 @@ struct SplitPage: View {
                 .font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("split.howto")
             SplitDragToggle()
+            WorkFeatures(display: d)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     func preview(_ t: SplitTemplate) -> some View { SplitPreview(weights: t.weights) }
