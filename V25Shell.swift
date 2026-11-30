@@ -153,6 +153,7 @@ enum CmdIndex {
                                })]))
         }
         out += SplitController.commands(q)
+        out += WorkController.shared.commandItems(q)
         if matches(q, "设置 快捷键 全局 热键") {
             out.append(CmdItem(id: "action.settings", kind: .action, title: "设置", subtitle: "全局快捷键、菜单栏与启动",
                                symbol: "gearshape", actions: [CmdAction(title: "打开设置", hint: "↵", run: { open(.settings) })]))
