@@ -206,6 +206,8 @@ enum V219Tests {
         work.refresh()
         let windowList = work.windows.map { "\($0.id):\($0.appKey)" }.joined(separator: ",")
         T.check(ZoneWindowRoles.extras(work.windows, appKey: "com.google.Chrome").contains { $0.id == 44 }, "分区页的窗口列表里有 Chrome 的第二扇", windowList)
+        T.find(root, id: "split.row.T219")?.press()
+        T.check(T.waitUntil(3) { T.find1(root, id: "zone.nolayout") == nil && T.find1(root, id: "split.row.T219") != nil }, "测试屏有分区布局，不再显示「还没选分区」", Self.zoneAX(root))
         T.find(root, id: "zone.row.com.google.Chrome")?.press()
         let shown = T.waitUntil(3) { T.find1(root, id: "zone.win.44") != nil && T.find1(root, id: "zone.win.44.pick.0") != nil }
         T.check(shown, "同一个应用的第二扇窗口可以单独指定", windowList + " | " + Self.zoneAX(root))

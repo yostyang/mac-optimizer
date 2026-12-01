@@ -477,7 +477,15 @@ final class WorkController: ObservableObject {
 
 struct WorkFeatures: View {
     @ObservedObject var work = WorkController.shared
-    let display: SplitDisplay
+    /// 父视图传进来的屏幕。屏幕列表换成另一套之后，这个值可能还指着已经不在的那块。
+    let requested: SplitDisplay
+    init(display: SplitDisplay) { requested = display }
+    /// 每次绘制都对一下当前屏幕列表：还在就用它，不在就用现在的第一块。分区比例跟着这块屏幕走。
+    private var display: SplitDisplay {
+        let all = work.screensProvider().displays
+        if let match = all.first(where: { $0.uuid == requested.uuid }) { return match }
+        return all.first ?? requested
+    }
     var body: some View {
         let _ = work.revision
         VStack(alignment: .leading, spacing: 14) {
