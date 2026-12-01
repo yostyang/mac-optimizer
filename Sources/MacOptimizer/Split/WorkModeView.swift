@@ -81,9 +81,29 @@ final class WorkController: ObservableObject {
         }
     }
 
-    func refresh() {
+    func refresh() { _ = refreshObservedTabs() }
+
+    /// 按窗口现在的位置决定底部标签。预览还没确认时不改页里的预览，也不为此把浮层抬起来。
+    /// 不移动窗口，不启动应用，不退出应用。
+    @discardableResult
+    func refreshObservedTabs() -> [ZoneStack] {
         windows = listing.liveWindows()
+        if stagedZoneDisplay != nil {
+            revision += 1
+            return stacks
+        }
+        let tiles = ZoneTiles.current(displays: screens.displays, prefs: prefs, primaryHeight: screens.primaryHeight)
+        let built = ZoneOccupancy.stacks(windows: windows, displays: screens.displays, tiles: tiles, primaryHeight: screens.primaryHeight)
+        let merged = built.map { fresh -> ZoneStack in
+            guard let old = stacks.first(where: { $0.id == fresh.id }), fresh.tabs.contains(where: { $0.windowID == old.selectedID }) else { return fresh }
+            var copy = fresh
+            copy.selectedID = old.selectedID
+            return copy
+        }
+        stacks = merged
+        ZoneTabOverlay.show(stacks)
         revision += 1
+        return stacks
     }
 
     func toggle(_ id: UInt32) {
@@ -221,7 +241,7 @@ final class WorkController: ObservableObject {
             undoMoveLabel = L.text("撤销这次恢复", "Undo this restore")
         }
         notice = outcome.summary(en: L.en)
-        revision += 1
+        _ = refreshObservedTabs()
         return notice
     }
 
@@ -237,9 +257,7 @@ final class WorkController: ObservableObject {
         let result = WorkApply.undo(items, mover: mover)
         notice = WorkApply.undoSummary(restored: result.restored, skipped: result.skipped, en: L.en)
         zoneNotice = notice
-        stacks = []
-        ZoneTabOverlay.show([])
-        revision += 1
+        _ = refreshObservedTabs()
         return notice
     }
 
@@ -332,7 +350,7 @@ final class WorkController: ObservableObject {
         stagedZoneDisplay = nil
         zoneSteps = nil
         zoneNotice = L.text("已取消预览，窗口没有移动。", "Preview cancelled. No window was moved.")
-        revision += 1
+        _ = refreshObservedTabs()
     }
 
     @discardableResult
@@ -349,7 +367,7 @@ final class WorkController: ObservableObject {
         if let raiser = mover as? ZoneWindowRaising {
             for stack in stacks { _ = raiser.raise(id: stack.selectedID) }
         }
-        ZoneTabOverlay.show(stacks)
+        _ = refreshObservedTabs()
         if !outcome.undo.isEmpty {
             moveUndo = outcome.undo
             undoMoveLabel = L.text("撤销这次分区", "Undo this placement")
@@ -591,8 +609,8 @@ struct WorkFeatures: View {
         let assigned = Dictionary(savedZones.filter { if case .front = $0.role { return true }; return false }.map { ($0.appKey, $0) }, uniquingKeysWith: { _, latest in latest })
         return VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: L.text("应用默认分区", "Default app zones"))
-            Text(L.text("把常用应用指定到一个区。例如浏览器放左侧或中间，微信放右侧；右栏已上下拆分时，可以分别放上半区和下半区。同一个应用的多扇窗口可以分别指定。再放进已有窗口的区时会叠在一起，区底部有标签用来切换。不会启动没打开的应用，也不会退出任何应用。",
-                        "Assign an app to one zone. Browsers can go on the left or in the middle, and WeChat on the right. If the right column is split, the upper and lower halves can be assigned separately. Extra windows of the same app can each get a zone. Dropping another window into an occupied zone stacks them, and a tab bar at the bottom of the zone switches among them. Apps that are not open are not launched, and no app is quit."))
+            Text(L.text("把常用应用指定到一个区。例如浏览器放左侧或中间，微信放右侧；右栏已上下拆分时，可以分别放上半区和下半区。同一个应用的多扇窗口可以分别指定。再放进已有窗口的区时会叠在一起，区底部有标签用来切换。" + ZoneTabCopy.auto(en: false) + "不会启动没打开的应用，也不会退出任何应用。",
+                        "Assign an app to one zone. Browsers can go on the left or in the middle, and WeChat on the right. If the right column is split, the upper and lower halves can be assigned separately. Extra windows of the same app can each get a zone. Dropping another window into an occupied zone stacks them, and a tab bar at the bottom of the zone switches among them. " + ZoneTabCopy.auto(en: true) + " Apps that are not open are not launched, and no app is quit."))
                 .font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
             if weights == nil || names.isEmpty {
                 StateLine(kind: .unknown, text: L.text("这块屏幕还没选分区", "This display has no split layout yet"),

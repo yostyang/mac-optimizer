@@ -717,6 +717,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         #endif
         if dragSpike == nil && UserDefaults.standard.bool(forKey: DragZones.prefKey) && !args.contains("--snapshot") && !args.contains("--uitest") { DragZones.shared.start() }
+        if dragSpike == nil && !args.contains("--snapshot") && !args.contains("--uitest") { ZoneTabWatch.shared.start() }
         let size = Layout.defaultSize(for: NSScreen.main)
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.contentMinSize = NSSize(width: min(Layout.minSize.width, size.width), height: min(Layout.minSize.height, size.height))
@@ -780,7 +781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showMain(); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !UIState.shared.menuBar }
-    func applicationWillTerminate(_ n: Notification) { DragZones.shared.stop(); AppTraffic.shared.flush(); EnergyTracker.shared.stop(); KeepAwake.shared.stop(); DockMode.shared.stop(); DisplayManager.shared.shutdown(); ScreenTime.shared.stop() }
+    func applicationWillTerminate(_ n: Notification) { ZoneTabWatch.shared.stop(); DragZones.shared.stop(); AppTraffic.shared.flush(); EnergyTracker.shared.stop(); KeepAwake.shared.stop(); DockMode.shared.stop(); DisplayManager.shared.shutdown(); ScreenTime.shared.stop() }
 }
 
 @main

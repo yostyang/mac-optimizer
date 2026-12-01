@@ -37,10 +37,13 @@ struct ZoneTabBarView: View {
 enum ZoneTabOverlay {
     static var sink: (([ZoneStack]) -> Void)?
     private static var panels: [String: NSPanel] = [:]
+    private static var lastShown: [ZoneStack]?
 
     static func show(_ stacks: [ZoneStack]) {
         if let sink { sink(stacks); return }
         if MOTests.active { return }
+        if lastShown == stacks { return }
+        lastShown = stacks
         let keep = Set(stacks.map(\.id))
         for (key, panel) in panels where !keep.contains(key) {
             panel.orderOut(nil)
