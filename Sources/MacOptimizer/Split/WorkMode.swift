@@ -364,7 +364,7 @@ struct WorkStore {
 
 // MARK: - 系统窗口（只读列举 + 按缓存的 AX 元素移动；没有启动或退出入口）
 
-final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving {
+final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving, ZoneWindowRaising {
     static let shared = SystemWorkWindows()
     private var ax: [UInt32: AXUIElement] = [:]
 
@@ -406,6 +406,10 @@ final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving {
     }
 
     func currentFrame(id: UInt32) -> CGRect? { ax[id].flatMap(Self.axFrame) }
+    func raise(id: UInt32) -> Bool {
+        guard let el = ax[id] else { return false }
+        return AXUIElementPerformAction(el, kAXRaiseAction as CFString) == .success
+    }
     func move(id: UInt32, to frame: CGRect) -> CGRect? {
         guard let el = ax[id] else { return nil }
         var pt = frame.origin, sz = frame.size

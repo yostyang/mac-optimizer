@@ -16,7 +16,8 @@ cleanup() {
   rm -rf "$TMP"
 }
 trap cleanup EXIT
-swiftc ${SWIFTFLAGS:-} MeasureWindows.swift -o "$TMP/windows"
+MEASURE_SRC=$(find Sources -name 'MeasureWindows.swift' -type f | head -1)
+swiftc ${SWIFTFLAGS:-} "$MEASURE_SRC" -o "$TMP/windows"
 m() {
   local mode="$1" label="$2" expected="$3"
   if [ "$mode" = panel ]; then "$BIN" --background --measure-hold-panel --open-panel > "$OUT/$mode-app.log" 2>&1 &

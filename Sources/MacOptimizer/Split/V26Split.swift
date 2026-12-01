@@ -297,9 +297,9 @@ struct SplitPrefs {
 // MARK: - 控制器
 final class SplitController: ObservableObject {
     static let shared = SplitController()
-    var screens: SplitScreens = SystemScreens()
+    var screens: SplitScreens = SystemScreens() { didSet { objectWillChange.send() } }
     var driver: SplitWindowDriver = AXWindowDriver()
-    var prefs = SplitPrefs()
+    var prefs = SplitPrefs() { didSet { objectWillChange.send() } }
     lazy var tracker: SplitAppTracker = SystemAppTracker()
     var captured: SplitTarget?          // 打开命令面板时记下的目标应用
     func capture() { captured = tracker.lastExternal }
@@ -442,6 +442,7 @@ struct SplitPage: View {
     @State private var tick = 0
     var body: some View {
         let ds = c.screens.displays
+        let active = ds.first { $0.uuid == sel } ?? ds.first
         let trusted = c.driver.trusted()
         PageScaffold(spacing: 12, padding: 20) {
             VStack(alignment: .leading, spacing: 8) {
@@ -458,10 +459,11 @@ struct SplitPage: View {
                     ForEach(ds, id: \.uuid) { d in
                         ListRow(icon: nil, symbol: "display", title: d.name,
                                 subtitle: c.prefs.title(d.uuid) ?? "未启用",
-                                selected: (sel ?? ds.first?.uuid) == d.uuid, action: { sel = d.uuid }) { EmptyView() }.accessibilityIdentifier("split.row.\(d.uuid)")
+                                selected: active?.uuid == d.uuid, action: { sel = d.uuid }) { EmptyView() }.accessibilityIdentifier("split.row.\(d.uuid)")
                     }
                 }.frame(width: 220).accessibilityElement(children: .contain).accessibilityIdentifier("split.list")
-                if let d = ds.first(where: { $0.uuid == (sel ?? ds.first?.uuid) }) {
+                // 记住的屏幕已经不在当前列表里时，用现在的第一块，避免还按旧屏幕去读一份已经没有的分区。
+                if let d = active {
                     detail(d).id(tick)
                 } else { StateLine(kind: .empty, text: "没有检测到显示器", actions: [.refresh { tick += 1 }], id: "split.state") }
             }

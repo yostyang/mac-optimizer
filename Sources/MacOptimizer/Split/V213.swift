@@ -18,6 +18,20 @@ extension View {
     func pageSummary() -> some View { background(SummaryMarker().allowsHitTesting(false)) }
 }
 
+/// 详情区里某块内容刚展开时，请求把它滚到滚动区顶部。macOS 的辅助功能树经常只包含滚动区里看得见的控件。
+struct PageAnchor: Equatable { var id: String; var token: Int }
+private struct PageAnchorKey: PreferenceKey {
+    static var defaultValue: PageAnchor? = nil
+    static func reduce(value: inout PageAnchor?, nextValue: () -> PageAnchor?) {
+        if let next = nextValue() { value = next }
+    }
+}
+extension View {
+    func pageScrollTo(_ id: String, token: Int) -> some View {
+        preference(key: PageAnchorKey.self, value: PageAnchor(id: id, token: token))
+    }
+}
+
 /// 页面骨架：摘要固定在顶部，详情在下方单独滚动（不显示滚动条）；2.14 可加固定底栏（例如清理页的汇总）
 struct PageScaffold<S: View, D: View, F: View>: View {
     var spacing: CGFloat = DS.cardGap
@@ -25,14 +39,24 @@ struct PageScaffold<S: View, D: View, F: View>: View {
     let summary: S
     let details: D
     let footer: F
+    @State private var lastScroll: PageAnchor?
     init(spacing: CGFloat = DS.cardGap, padding: CGFloat = 16, @ViewBuilder summary: () -> S, @ViewBuilder details: () -> D, @ViewBuilder footer: () -> F) {
         self.spacing = spacing; self.padding = padding; self.summary = summary(); self.details = details(); self.footer = footer()
     }
     var body: some View {
         VStack(alignment: .leading, spacing: spacing) {
             summary.pageSummary()
-            ScrollView(.vertical, showsIndicators: false) {
-                details.frame(maxWidth: .infinity, alignment: .topLeading).padding(.bottom, 4)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    details.frame(maxWidth: .infinity, alignment: .topLeading).padding(.bottom, 4)
+                }
+                .onPreferenceChange(PageAnchorKey.self) { anchor in
+                    guard let anchor, anchor != lastScroll else { return }
+                    lastScroll = anchor
+                    // 展开的内容这一帧可能还没有高度，下一拍再滚一次，保证新按钮进入可视区域。
+                    DispatchQueue.main.async { proxy.scrollTo(anchor.id, anchor: .top) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { proxy.scrollTo(anchor.id, anchor: .top) }
+                }
             }
             footer
         }

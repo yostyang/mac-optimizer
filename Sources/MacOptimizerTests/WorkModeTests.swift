@@ -3,13 +3,14 @@
 import AppKit
 import SwiftUI
 
-final class FakeWorkWorld: WorkWindowListing, WorkWindowMoving {
+final class FakeWorkWorld: WorkWindowListing, WorkWindowMoving, ZoneWindowRaising {
     var windows: [LiveWindow] = []
     var frames: [UInt32: CGRect] = [:]
     var fixed: Set<UInt32> = []
     var widen: Set<UInt32> = []
     var gone: Set<UInt32> = []
     var moves: [(UInt32, CGRect)] = []
+    var raised: [UInt32] = []
     func liveWindows() -> [LiveWindow] {
         windows.compactMap { w in
             guard !gone.contains(w.id), let f = frames[w.id] else { return nil }
@@ -29,6 +30,11 @@ final class FakeWorkWorld: WorkWindowListing, WorkWindowMoving {
         return current
     }
     func add(_ w: LiveWindow) { windows.append(w); frames[w.id] = w.frame }
+    func raise(id: UInt32) -> Bool {
+        guard !gone.contains(id), frames[id] != nil else { return false }
+        raised.append(id)
+        return true
+    }
 }
 
 enum WorkModeTests {

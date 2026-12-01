@@ -1,4 +1,4 @@
-MacOptimizer
+/MacOptimizer
 mo_arm
 mo_x86
 mkicon
@@ -18,3 +18,4 @@ helper-cache/
 build-tc/
 build-tc.sh
 build-tc-run.sh
+.build/

@@ -4,15 +4,19 @@ set -e
 # SWIFTFLAGS：可选的额外编译参数（例如在受限沙盒里编译时传 -disable-sandbox）
 SWIFTFLAGS="${SWIFTFLAGS:-}"
 cd "$(dirname "$0")"
-# 主程序 = 目录下全部 .swift，除了助手入口和两个独立小工具；新增文件不用再手动登记。
-# 发布版再排除 *Tests.swift：测试入口与替换口不进发布包；测试包用 MOTEST=1 编译并定义 MO_TESTS。
-SRC=$(ls *.swift | grep -vxE 'ChargeHelper\.swift|icon\.swift|MeasureWindows\.swift' | tr '\n' ' ')
+# 主程序 = Sources 下全部 .swift，除了助手入口和两个独立小工具；新增文件不用再登记。
+# 2.19 起源码按目录拆开，仍然一次 swiftc 编成同一个模块。发布版再排除 *Tests.swift。
+# 测试包用 MOTEST=1 编译并定义 MO_TESTS。
+SRC=$(find Sources -name '*.swift' -type f | sed 's|^\./||' | grep -vxE 'Sources/ChargeHelper/ChargeHelper\.swift|Sources/Tools/icon\.swift|Sources/Tools/MeasureWindows\.swift' | sort | tr '\n' ' ')
 if [ -n "${MOTEST:-}" ]; then
   SWIFTFLAGS="-D MO_TESTS${SWIFTFLAGS:+ $SWIFTFLAGS}"
 else
   SRC=$(printf '%s' "$SRC" | tr ' ' '\n' | grep -vx '.*Tests\.swift' | tr '\n' ' ')
 fi
-HSRC="ChargeCore.swift ChargeHelper.swift DNSCore.swift"
+HCORE=$(find Sources -name 'ChargeCore.swift' -type f | head -1)
+HDNS=$(find Sources -name 'DNSCore.swift' -type f | head -1)
+HHELPER=$(find Sources -name 'ChargeHelper.swift' -type f | head -1)
+HSRC="$HCORE $HDNS $HHELPER"
 # 两个架构并行编译；任一失败即停止
 swiftc $SWIFTFLAGS -O -parse-as-library -swift-version 5 -target arm64-apple-macos13 $SRC -o mo_arm & PA=$!
 swiftc $SWIFTFLAGS -O -parse-as-library -swift-version 5 -target x86_64-apple-macos13 $SRC -o mo_x86 & PX=$!
@@ -52,7 +56,7 @@ else
   codesign --force -s - -i com.yost.macoptimizer.chargehelper "$A/Contents/MacOS/MacOptimizerChargeHelper"; codesign --force -s - "$A"
 fi
 # 复测可复用同一签名包，但必须核对源码、构建参数与二进制；避免改过代码后误测旧包。
-shasum -a 256 $SRC ChargeHelper.swift AppIcon.icns Info.plist com.yost.macoptimizer.chargehelper.plist build.sh > build/source.sha256
+shasum -a 256 $SRC "$HHELPER" AppIcon.icns Info.plist com.yost.macoptimizer.chargehelper.plist build.sh > build/source.sha256
 printf '%s\n' "$SWIFTFLAGS" > build/swiftflags.txt
 shasum -a 256 "$A/Contents/MacOS/MacOptimizer" "$A/Contents/MacOS/MacOptimizerChargeHelper" > build/binaries.sha256
 # NODMG=1：只编译签名、不打包 DMG（测试用，受限沙盒里 hdiutil 不可用）

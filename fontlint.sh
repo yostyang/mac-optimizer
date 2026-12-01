@@ -4,7 +4,7 @@
 # 测试文件（*Tests.swift）不参与界面，不检查。
 # 2.16 N6 另查：页面文字不再直接写 .system(size:)，例外须登记用途（见下）。
 cd "$(dirname "$0")"
-FILES=$(ls *.swift | grep -v -E 'Tests\.swift$')
+FILES=$(find Sources -name '*.swift' -type f ! -name '*Tests.swift' | sort)
 BAD=$(grep -nE 'size: *([0-9]|1[01])(\.[0-9]+)?[,)]|DS\.num\( *([0-9]|1[01])(\.[0-9]+)?[,)]|\.font\(\.(caption|caption2|footnote)\)|\.system\(\.(caption|caption2|footnote)' $FILES | grep -vE '// *(单位|时间|图标)')
 N=$(printf '%s' "$BAD" | grep -c . || true)
 if [ "$N" -gt 0 ]; then
