@@ -608,6 +608,8 @@ struct WorkFeatures: View {
                     .accessibilityLabel(L.text("\(row.name) 的默认分区", "Default zone for \(row.name)"))
                     if work.pickedApp == row.key, !names.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
+                            // 第二扇窗口放在分区按钮前面，并滚到详情区顶部。桌面分区页很长，展开后的控件若留在可视区域下面，辅助功能树里就没有它们。
+                            roleRows(row, names: names, rows: rows, weights: weights)
                             ForEach(names.indices, id: \.self) { i in
                                 Button(names[i]) {
                                     guard let weights, let address = AppZonePlanner.address(index: i, columns: weights.count, rows: rows) else { return }
@@ -618,8 +620,9 @@ struct WorkFeatures: View {
                             }
                             Button(L.text("取消指定", "Clear assignment")) { _ = work.clearAssignment(appKey: row.key, displayUUID: display.uuid) }
                                 .accessibilityIdentifier("zone.clear")
-                            roleRows(row, names: names, rows: rows, weights: weights)
                         }
+                        .id("zone.expand.\(row.key)")
+                        .pageScrollTo("zone.expand.\(row.key)", token: 1)
                     }
                 }
             }
@@ -664,20 +667,25 @@ struct WorkFeatures: View {
     @ViewBuilder
     private func roleRows(_ row: WorkController.AppRow, names: [String], rows: [[Int]], weights: [CGFloat]?) -> some View {
         let extra = ZoneWindowRoles.extras(work.windows, appKey: row.key)
-        // 和 zone.row / zone.pick 一样只用普通按钮。再套 accessibilityElement 容器时，真机的辅助功能树里这两个 id 都不会出现。
         if !extra.isEmpty, let weights {
-            Text(L.text("其余窗口", "Other windows")).font(DS.cap()).foregroundColor(DS.text.secondary)
             ForEach(extra) { item in
-                Button(item.label(en: L.en)) { work.pickedApp = row.key }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("zone.win.\(item.id)")
-                    .accessibilityLabel(L.text("\(row.name) 的\(item.label(en: false))", "\(row.name) \(item.label(en: true))"))
+                Button { work.pickedApp = row.key } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.label(en: L.en)).font(DS.body()).foregroundColor(.primary).lineLimit(1)
+                            Text(L.text("这一扇单独指定", "Assign this window")).font(DS.sub()).foregroundColor(DS.text.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("zone.win.\(item.id)")
+                .accessibilityLabel(L.text("\(row.name) 的\(item.label(en: false))", "\(row.name) \(item.label(en: true))"))
                 ForEach(names.indices, id: \.self) { i in
                     Button(names[i]) {
                         guard let address = AppZonePlanner.address(index: i, columns: weights.count, rows: rows) else { return }
                         _ = work.assign(appKey: row.key, name: row.name, display: display, column: address.column, half: address.half, role: item.role)
                     }
-                    .buttonStyle(.plain)
                     .accessibilityIdentifier("zone.win.\(item.id).pick.\(i)")
                     .accessibilityLabel(names[i])
                 }

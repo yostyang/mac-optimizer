@@ -142,6 +142,20 @@ enum V219Tests {
         ud.removePersistentDomain(forName: suite)
     }
 
+    /// 点开应用后辅助功能树里实际有哪些分区标识。真机上控件没出现时用来看是没展开，还是标识不一样。
+    static func zoneAX(_ root: NSObject) -> String {
+        var ids: [String] = []
+        var stack: [NSObject] = [root]
+        var n = 0
+        while let x = stack.popLast(), n < 20000, ids.count < 60 {
+            n += 1
+            let id = MOTests.axString(x, "accessibilityIdentifier")
+            if id.hasPrefix("zone.") || id.hasPrefix("work.win.") { ids.append(id) }
+            stack.append(contentsOf: MOTests.axChildren(x))
+        }
+        return ids.isEmpty ? "无 zone/work.win 标识" : ids.joined(separator: ",")
+    }
+
     static func ui(_ w: NSWindow) {
         typealias T = MOTests
         T.sec("2.19 叠放标签与侧栏收藏（浅色 / 深色）")
@@ -193,7 +207,8 @@ enum V219Tests {
         let windowList = work.windows.map { "\($0.id):\($0.appKey)" }.joined(separator: ",")
         T.check(ZoneWindowRoles.extras(work.windows, appKey: "com.google.Chrome").contains { $0.id == 44 }, "分区页的窗口列表里有 Chrome 的第二扇", windowList)
         T.find(root, id: "zone.row.com.google.Chrome")?.press()
-        T.check(T.waitUntil(3) { T.find1(root, id: "zone.win.44") != nil && T.find1(root, id: "zone.win.44.pick.0") != nil }, "同一个应用的第二扇窗口可以单独指定", windowList)
+        let shown = T.waitUntil(3) { T.find1(root, id: "zone.win.44") != nil && T.find1(root, id: "zone.win.44.pick.0") != nil }
+        T.check(shown, "同一个应用的第二扇窗口可以单独指定", windowList + " | " + Self.zoneAX(root))
         T.find(root, id: "zone.pick.0")?.press()
         T.find(root, id: "zone.win.44.pick.0")?.press()
         T.find(root, id: "zone.row.com.tencent.xinWeChat")?.press()
