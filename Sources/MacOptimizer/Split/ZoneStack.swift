@@ -71,6 +71,25 @@ enum WindowRoleMatch {
     }
 }
 
+/// 同一个应用里，最前面那扇以外的窗口。界面用普通按钮列出来，和「zone.row」同一层，不再套一层辅助功能容器。
+struct ZoneExtraWindow: Equatable, Identifiable {
+    var id: UInt32
+    var ordinal: Int
+    var title: String
+    var role: WindowRole
+    func label(en: Bool) -> String { title.isEmpty ? role.text(en: en) : title }
+}
+
+enum ZoneWindowRoles {
+    static func extras(_ windows: [LiveWindow], appKey: String) -> [ZoneExtraWindow] {
+        windows.filter { $0.appKey == appKey }.enumerated().compactMap { ordinal, win in
+            guard ordinal > 0 else { return nil }
+            let role: WindowRole = win.title.isEmpty ? .ordinal(ordinal) : .title(win.title)
+            return ZoneExtraWindow(id: win.id, ordinal: ordinal, title: win.title, role: role)
+        }
+    }
+}
+
 struct ZoneTab: Equatable, Identifiable {
     var windowID: UInt32
     var appKey: String

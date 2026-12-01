@@ -70,6 +70,8 @@ enum V219Tests {
             for step in steps { if case .move(let id, let rect, _, _) = step.action, id == key { return rect } }
             return nil
         }
+        let listed = ZoneWindowRoles.extras([docs, mail, third], appKey: docs.appKey)
+        T.check(listed.map(\.id) == [32, 33] && listed[0].role == .title("Mail") && listed[1].role == .title("Calendar"), "第二扇及以后的窗口按标题单独列出")
         T.check(moved(31, roles) == zones[1] && moved(32, roles) == zones[0], "最前面的窗口和标题为 Mail 的窗口去不同的区")
         T.check(roles.contains { if case .skip(.roleMissing(_, _)) = $0.action { return true }; return false }, "对不上的窗口角色会跳过")
         T.check(world.windows.count == 3, "跳过角色不会新建窗口")
@@ -187,8 +189,11 @@ enum V219Tests {
         }
         NSApp.appearance = NSAppearance(named: .aqua)
         w.appearance = NSAppearance(named: .aqua)
+        work.refresh()
+        let windowList = work.windows.map { "\($0.id):\($0.appKey)" }.joined(separator: ",")
+        T.check(ZoneWindowRoles.extras(work.windows, appKey: "com.google.Chrome").contains { $0.id == 44 }, "分区页的窗口列表里有 Chrome 的第二扇", windowList)
         T.find(root, id: "zone.row.com.google.Chrome")?.press()
-        T.check(T.waitUntil(3) { T.find1(root, id: "zone.win.44") != nil && T.find1(root, id: "zone.win.44.pick.0") != nil }, "同一个应用的第二扇窗口可以单独指定")
+        T.check(T.waitUntil(3) { T.find1(root, id: "zone.win.44") != nil && T.find1(root, id: "zone.win.44.pick.0") != nil }, "同一个应用的第二扇窗口可以单独指定", windowList)
         T.find(root, id: "zone.pick.0")?.press()
         T.find(root, id: "zone.win.44.pick.0")?.press()
         T.find(root, id: "zone.row.com.tencent.xinWeChat")?.press()
