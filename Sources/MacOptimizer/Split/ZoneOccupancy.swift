@@ -1,4 +1,5 @@
-// 2.19.1：两个及以上的窗口已经落在同一个分区格子里时，底部标签自己出现。
+// 2.19.1：两个及以上的窗口已经落在同一个分区格子里时，切换条自己准备好。
+// 2.19.2：这条换成左侧竖排图标，平时藏着。
 // 格子用这块屏幕当前的布局（带鱼屏默认 1:2:1，即 25/50/25；自定义比例和上下拆分走同一份 zones）。
 // 只认「窗口和格子大部分重合」。轻轻叠在格子边上、或两扇窗口彼此稍有重叠但没有占住同一个格子，都不算。
 // 只读窗口列表。不移动、不启动、不退出。没有定时轮询：辅助功能通知、应用切换和鼠标松开合并成一次读取。
@@ -33,8 +34,8 @@ enum ZoneTiles {
 enum ZoneTabCopy {
     static func auto(en: Bool) -> String {
         en
-            ? "When two or more windows are already in the same zone, the tab bar appears on its own. You do not have to assign a default zone or choose Place these windows."
-            : "两个或更多窗口已经在同一个区里时，底部标签会自己出现，不必先指定「应用默认分区」，也不必点「应用到这些窗口」。"
+            ? "When two or more windows already share a zone, a vertical icon rail arms on the left edge and stays hidden until the pointer reaches that edge. You do not have to assign a default zone or choose Place these windows."
+            : "两个或更多窗口已经在同一个区里时，左侧会准备一条竖排图标。平时藏着，指针移到这个区的左缘才滑出来。不必先指定「应用默认分区」，也不必点「应用到这些窗口」。"
     }
 }
 
@@ -107,6 +108,7 @@ final class ZoneTabWatch {
     private var workspaceTokens: [NSObjectProtocol] = []
     private var screenToken: NSObjectProtocol?
     private var mouseMonitor: Any?
+    private var moveMonitor: Any?
     private let notes: [CFString] = [
         kAXWindowCreatedNotification as CFString,
         kAXWindowMovedNotification as CFString,
@@ -138,6 +140,9 @@ final class ZoneTabWatch {
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { _ in
             ZoneTabWatch.shared.schedule()
         }
+        moveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { _ in
+            ZoneTabWatch.shared.notePointer()
+        }
         resync()
         noteMoved()
     }
@@ -153,8 +158,18 @@ final class ZoneTabWatch {
         screenToken = nil
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         mouseMonitor = nil
+        if let moveMonitor { NSEvent.removeMonitor(moveMonitor) }
+        moveMonitor = nil
         started = false
         ZoneTabOverlay.show([])
+    }
+
+    /// 指针移动只做热区判断，不重新读窗口列表。
+    func notePointer() {
+        guard started, !MOTests.active else { return }
+        let mouse = NSEvent.mouseLocation
+        let height = SplitController.shared.screens.primaryHeight
+        WorkController.shared.notePointer(CGPoint(x: mouse.x, y: height - mouse.y))
     }
 
     /// 布局或本程序自己移动了窗口：已经在跑就立刻对一下，测试里不碰真实窗口。

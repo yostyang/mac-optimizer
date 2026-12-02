@@ -67,7 +67,7 @@ enum V2191Tests {
         T.check(note.contains("切换") && world.frames[1] == upper && world.frames[2] == upper && world.moves.count == moved && world.raised == [2] && world.windows.count == 2, "点标签只把那一扇提到前面", note)
         world.add(LiveWindow(id: 3, pid: 13, appKey: "com.tinyspeck.slackmacgap", appName: "Slack", title: "general", frame: upper, displayUUID: "M"))
         let again = c.refreshObservedTabs()
-        T.check(again.count == 1 && again[0].tabs.map(\.windowID) == [1, 2, 3] && again[0].selectedID == 2, "又有一扇进入同一区时，原来选中的标签还在")
+        T.check(again.count == 1 && again[0].tabs.map(\.windowID) == [1, 2, 3] && again[0].selectedID == 1, "新窗口加在末尾，高亮仍是最前面的那一扇，不因点过图标而改顺序")
 
         T.sec("2.19.1 一扇窗口或轻微重叠不出标签")
         world.windows.removeAll { $0.id == 3 }
@@ -231,9 +231,12 @@ enum V2191Tests {
             Nav.shared.sel = .monitor
         }
         let root = w.contentView!
+        let keepDock = DockAutoHide.leftOverride
+        DockAutoHide.leftOverride = false
+        defer { DockAutoHide.leftOverride = keepDock }
         _ = work.refreshObservedTabs()
-        T.check(work.zoneStore.all().isEmpty && world.moves.isEmpty && world.windows.count == 3, "还没指定默认分区，也还没移动窗口")
-        T.check(overlay.contains { $0.contains { $0.tabs.map(\.windowID).sorted() == [71, 72] } }, "浮层收到右侧区的两个标签")
+        T.check(work.zoneStore.all().isEmpty && world.moves.isEmpty && world.windows.count == 3 && work.railShownID == nil, "还没指定默认分区，图标条也还藏着")
+        T.check(overlay.contains { $0.contains { $0.tabs.map(\.windowID).sorted() == [71, 72] } }, "浮层收到右侧区的两个图标，但默认不滑出")
         Nav.shared.sel = .split
         T.settle(0.3)
         T.find(root, id: "split.row.T191")?.press()
@@ -241,14 +244,38 @@ enum V2191Tests {
             NSApp.appearance = NSAppearance(named: appearance)
             w.appearance = NSAppearance(named: appearance)
             T.settle(0.25)
-            let shown = T.waitUntil(3) { T.find1(root, id: "zone.tab.71") != nil && T.find1(root, id: "zone.tab.72") != nil && T.find1(root, id: "zone.tab.73") == nil }
-            T.check(shown, "\(name)下同一区的两扇窗口有标签，单独一扇没有", Self.zoneAX(root))
+            let hidden = T.waitUntil(3) { T.find1(root, id: "zone.rail.armed.T191#2") != nil && T.find1(root, id: "zone.tab.71") == nil && T.find1(root, id: "zone.tab.73") == nil }
+            T.check(hidden, "\(name)下图标条已准备好，但指针没到左缘时不出现", Self.zoneAX(root))
         }
+        let edge = ZoneRailLayout.hotEdge(in: upper, leftmost: false, dockAutoHidesOnLeft: false)
+        let hot = CGPoint(x: edge.midX, y: edge.midY)
+        work.notePointer(hot, now: 0)
+        T.check(work.railShownID == nil, "刚碰到左缘、延迟还没到时仍然藏着")
+        work.notePointer(hot, now: ZoneRailLayout.showDelay)
+        for (name, appearance) in [("浅色", NSAppearance.Name.aqua), ("深色", NSAppearance.Name.darkAqua)] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            w.appearance = NSAppearance(named: appearance)
+            T.settle(0.25)
+            let shown = T.waitUntil(3) { T.find1(root, id: "zone.rail.T191#2") != nil && T.find1(root, id: "zone.tab.71") != nil && T.find1(root, id: "zone.tab.72") != nil && T.find1(root, id: "zone.tab.73") == nil }
+            T.check(shown, "\(name)下竖排图标出现在左侧，单独一扇没有", Self.zoneAX(root))
+        }
+        let orderBefore = work.stacks.first?.tabs.map(\.windowID)
         let raisedBefore = world.raised.count
         let frames = (world.frames[71], world.frames[72], world.frames[73])
         T.find(root, id: "zone.tab.72")?.press()
         T.settle(0.3)
-        T.check(world.frames[71] == frames.0 && world.frames[72] == frames.1 && world.frames[73] == frames.2 && world.raised.count == raisedBefore + 1 && world.raised.last == 72 && world.windows.count == 3, "点标签只切换前后")
+        T.check(world.frames[71] == frames.0 && world.frames[72] == frames.1 && world.frames[73] == frames.2 && world.raised.count == raisedBefore + 1 && world.raised.last == 72 && world.windows.count == 3, "点图标只把那一扇提到前面")
+        T.check(work.stacks.first?.tabs.map(\.windowID) == orderBefore, "点图标不改变顺序")
+        let away = CGPoint(x: upper.midX, y: upper.midY)
+        work.notePointer(away, now: 30)
+        T.check(work.railShownID != nil, "刚离开左缘时图标条还在")
+        work.notePointer(away, now: 30 + ZoneRailLayout.hideDelay)
+        for (name, appearance) in [("浅色", NSAppearance.Name.aqua), ("深色", NSAppearance.Name.darkAqua)] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            w.appearance = NSAppearance(named: appearance)
+            T.settle(0.2)
+            T.check(T.waitUntil(2) { T.find1(root, id: "zone.tab.71") == nil && T.find1(root, id: "zone.rail.armed.T191#2") != nil }, "\(name)下离开左缘稍等后图标条藏回去")
+        }
 
         world.frames[72] = CGRect(x: 48, y: 64, width: 200, height: 160)
         _ = work.refreshObservedTabs()
@@ -291,11 +318,15 @@ enum V2191Tests {
         T.settle(0.3)
         T.check(world.frames[71] == upper && world.frames[72] == upper && world.frames[73] == left && world.windows.count == 3, "确认后微信和 QQ 进入右侧上方，Chrome 留在左区")
         T.check(work.zoneStore.all().filter { $0.displayUUID == "T191" }.allSatisfy(\.joinsStack), "再放进已有窗口的区时仍会叠放")
+        T.check(work.railShownID == nil, "确认之后图标条先藏着")
+        let confirmed = ZoneRailLayout.hotEdge(in: upper, leftmost: false, dockAutoHidesOnLeft: false)
+        work.notePointer(CGPoint(x: confirmed.midX, y: confirmed.midY), now: 20)
+        work.notePointer(CGPoint(x: confirmed.midX, y: confirmed.midY), now: 20 + ZoneRailLayout.showDelay)
         for (name, appearance) in [("浅色", NSAppearance.Name.aqua), ("深色", NSAppearance.Name.darkAqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
             w.appearance = NSAppearance(named: appearance)
             T.settle(0.2)
-            T.check(T.waitUntil(2) { T.find1(root, id: "zone.tab.71") != nil && T.find1(root, id: "zone.tab.72") != nil }, "\(name)下确认叠放之后标签仍在")
+            T.check(T.waitUntil(2) { T.find1(root, id: "zone.tab.71") != nil && T.find1(root, id: "zone.tab.72") != nil }, "\(name)下确认叠放后，移到左缘仍能滑出图标")
         }
     }
 

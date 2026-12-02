@@ -1,8 +1,39 @@
-// 2.19：叠放区底部的标签条。点一下只把对应窗口提到前面。
-// 测试里不弹出真正的浮层，避免抢走界面测试的前台。
+// 2.19.2：叠放区左侧的竖排图标。平时藏着，指针到了左缘才滑出来。
+// 点一下只把对应窗口提到前面。测试里不弹出真正的浮层，避免抢走界面测试的前台。
 import AppKit
 import SwiftUI
 
+struct ZoneRailView: View {
+    var stack: ZoneStack
+    var onSelect: (UInt32) -> Void
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ForEach(stack.tabs) { tab in
+                let on = tab.windowID == stack.selectedID
+                Button { onSelect(tab.windowID) } label: {
+                    Image(nsImage: ZoneAppIcon.image(appKey: tab.appKey))
+                        .resizable()
+                        .frame(width: ZoneRailLayout.icon, height: ZoneRailLayout.icon)
+                }
+                .buttonStyle(.plain)
+                .frame(width: ZoneRailLayout.hit, height: ZoneRailLayout.hit)
+                .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous)
+                    .fill(on ? Color.primary.opacity(0.12) : Color.primary.opacity(0.04)))
+                .accessibilityIdentifier("zone.tab.\(tab.windowID)")
+                .accessibilityLabel(tab.label(en: L.en))
+                .contrastTarget(on ? "zone.tab.\(tab.windowID).on" : "zone.tab.\(tab.windowID)")
+            }
+        }
+        .padding(4)
+        .frame(width: ZoneRailLayout.width)
+        .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous).fill(Color.primary.opacity(0.04)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("zone.rail.\(stack.id)")
+    }
+}
+
+/// 截图仍用 2.19 的横排文字条，避免改基准图。正式界面用上面的竖排图标。
 struct ZoneTabBarView: View {
     var stack: ZoneStack
     var onSelect: (UInt32) -> Void
@@ -20,7 +51,7 @@ struct ZoneTabBarView: View {
                     .foregroundColor(on ? Color.primary : DS.text.secondary)
                     .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous)
                         .fill(on ? Color.primary.opacity(0.07) : Color.primary.opacity(0.04)))
-                    .accessibilityIdentifier("zone.tab.\(tab.windowID)")
+                    .accessibilityIdentifier("zone.tab.sample.\(tab.windowID)")
                     .accessibilityLabel(tab.label(en: L.en))
                     .contrastTarget(on ? "zone.tab.\(tab.windowID).on" : "zone.tab.\(tab.windowID)")
             }
@@ -38,12 +69,15 @@ enum ZoneTabOverlay {
     static var sink: (([ZoneStack]) -> Void)?
     private static var panels: [String: NSPanel] = [:]
     private static var lastShown: [ZoneStack]?
+    private static var lastRevealed: String?
 
-    static func show(_ stacks: [ZoneStack]) {
+    /// revealed 为空时图标条都藏着。只有指针停在某个区的左缘，那一条才滑出来。
+    static func show(_ stacks: [ZoneStack], revealed: String? = nil) {
         if let sink { sink(stacks); return }
         if MOTests.active { return }
-        if lastShown == stacks { return }
+        if lastShown == stacks && lastRevealed == revealed { return }
         lastShown = stacks
+        lastRevealed = revealed
         let keep = Set(stacks.map(\.id))
         for (key, panel) in panels where !keep.contains(key) {
             panel.orderOut(nil)
@@ -51,7 +85,11 @@ enum ZoneTabOverlay {
         }
         let height = SplitController.shared.screens.primaryHeight
         for stack in stacks where stack.tabs.count >= 2 {
-            let frame = SplitLayout.fromAX(ZoneTabLayout.bar(in: stack.rect), primaryHeight: height)
+            guard stack.id == revealed else {
+                panels[stack.id]?.orderOut(nil)
+                continue
+            }
+            let frame = SplitLayout.fromAX(ZoneRailLayout.rail(in: stack.rect), primaryHeight: height)
             let panel = panels[stack.id] ?? NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panels[stack.id] = panel
             panel.level = .floating
@@ -61,11 +99,20 @@ enum ZoneTabOverlay {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.hidesOnDeactivate = false
             let stackID = stack.id
-            panel.contentView = NSHostingView(rootView: ZoneTabBarView(stack: stack) { id in
+            panel.contentView = NSHostingView(rootView: ZoneRailView(stack: stack) { id in
                 _ = WorkController.shared.selectTab(id, in: stackID)
             })
-            panel.setFrame(frame, display: true)
+            let hidden = frame.offsetBy(dx: -frame.width - 8, dy: 0)
+            if !panel.isVisible {
+                panel.alphaValue = 0
+                panel.setFrame(hidden, display: false)
+            }
             panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                panel.animator().alphaValue = 1
+                panel.animator().setFrame(frame, display: true)
+            }
         }
     }
 }

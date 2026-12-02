@@ -348,8 +348,8 @@ enum AppZonePlanner {
             }
             if step.sharesZone {
                 line += en
-                    ? " It shares this zone with other windows. The tab bar at the bottom of the zone switches among them."
-                    : "它和同一区里的其他窗口叠在一起。用这个区底部的标签切换。"
+                    ? " It shares this zone with other windows. Move to the left edge of the zone and the icon rail slides out."
+                    : "它和同一区里的其他窗口叠在一起。移到这个区的左缘，图标条会滑出来。"
             }
             if extra > 0 {
                 line += en
@@ -398,8 +398,8 @@ enum AppZoneApply {
                 }
                 if step.sharesZone {
                     lines.append(en
-                        ? "\(step.app) shares “\(zone)” with other windows. Use the tab bar at the bottom of the zone to switch."
-                        : "「\(step.app)」和同一区里的其他窗口叠在「\(zone)」。用这个区底部的标签切换。")
+                        ? "\(step.app) shares “\(zone)” with other windows. Move to the left edge and the icon rail slides out."
+                        : "「\(step.app)」和同一区里的其他窗口叠在「\(zone)」。移到左缘，图标条会滑出来。")
                 }
                 if extra > 0 {
                     lines.append(en
