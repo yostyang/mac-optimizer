@@ -8,7 +8,7 @@ struct ZoneRailView: View {
     var onSelect: (UInt32) -> Void
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: ZoneRailLayout.iconSpacing) {
             ForEach(stack.tabs) { tab in
                 let on = tab.windowID == stack.selectedID
                 Button { onSelect(tab.windowID) } label: {
@@ -89,7 +89,7 @@ enum ZoneTabOverlay {
                 panels[stack.id]?.orderOut(nil)
                 continue
             }
-            let frame = SplitLayout.fromAX(ZoneRailLayout.rail(in: stack.rect), primaryHeight: height)
+            let frame = SplitLayout.fromAX(ZoneRailLayout.rail(in: stack.rect, tabCount: stack.tabs.count), primaryHeight: height)
             let panel = panels[stack.id] ?? NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panels[stack.id] = panel
             panel.level = .floating
@@ -99,9 +99,18 @@ enum ZoneTabOverlay {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.hidesOnDeactivate = false
             let stackID = stack.id
-            panel.contentView = NSHostingView(rootView: ZoneRailView(stack: stack) { id in
+            let hosting = NSHostingView(rootView: ZoneRailView(stack: stack) { id in
                 _ = WorkController.shared.selectTab(id, in: stackID)
             })
+            hosting.frame = NSRect(origin: .zero, size: frame.size)
+            hosting.autoresizingMask = [.width, .height]
+            let samePlace = panel.isVisible && abs(panel.frame.minX - frame.minX) < 0.5 && abs(panel.frame.minY - frame.minY) < 0.5
+                && abs(panel.frame.width - frame.width) < 0.5 && abs(panel.frame.height - frame.height) < 0.5
+            panel.contentView = hosting
+            if samePlace {
+                panel.setFrame(frame, display: true)
+                continue
+            }
             let hidden = frame.offsetBy(dx: -frame.width - 8, dy: 0)
             if !panel.isVisible {
                 panel.alphaValue = 0

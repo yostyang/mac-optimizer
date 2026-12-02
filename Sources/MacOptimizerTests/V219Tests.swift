@@ -229,7 +229,6 @@ enum V219Tests {
         defer { DockAutoHide.leftOverride = keepDock }
         let edge = ZoneRailLayout.hotEdge(in: placed[0], leftmost: true, dockAutoHidesOnLeft: false)
         work.notePointer(CGPoint(x: edge.midX, y: edge.midY), now: 0)
-        work.notePointer(CGPoint(x: edge.midX, y: edge.midY), now: ZoneRailLayout.showDelay)
         for (name, appearance) in [("浅色", NSAppearance.Name.aqua), ("深色", NSAppearance.Name.darkAqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
             w.appearance = NSAppearance(named: appearance)

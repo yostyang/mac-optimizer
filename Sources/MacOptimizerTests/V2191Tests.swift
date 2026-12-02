@@ -250,8 +250,7 @@ enum V2191Tests {
         let edge = ZoneRailLayout.hotEdge(in: upper, leftmost: false, dockAutoHidesOnLeft: false)
         let hot = CGPoint(x: edge.midX, y: edge.midY)
         work.notePointer(hot, now: 0)
-        T.check(work.railShownID == nil, "刚碰到左缘、延迟还没到时仍然藏着")
-        work.notePointer(hot, now: ZoneRailLayout.showDelay)
+        T.check(work.railShownID != nil, "第一次碰到左缘就滑出图标")
         for (name, appearance) in [("浅色", NSAppearance.Name.aqua), ("深色", NSAppearance.Name.darkAqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
             w.appearance = NSAppearance(named: appearance)

@@ -117,11 +117,14 @@ final class WorkController: ObservableObject {
 
     /// 指针到了某个已准备好的区的左缘，图标条才滑出来。离开热区和图标条之后稍等再藏起来。
     /// 测试传入时间，避免真的等。不移动窗口。
-    func notePointer(_ point: CGPoint, now: TimeInterval = Date().timeIntervalSinceReferenceDate) {
+    func notePointer(_ point: CGPoint, from previous: CGPoint? = nil, now: TimeInterval = Date().timeIntervalSinceReferenceDate) {
         guard stagedZoneDisplay == nil else { return }
         let tiles = ZoneTiles.current(displays: screens.displays, prefs: prefs, primaryHeight: screens.primaryHeight)
-        let hit = ZoneRailHover.hit(point, stacks: stacks, tiles: tiles, dockAutoHidesOnLeft: DockAutoHide.hidesOnLeft, shownID: rail.shownID)
+        let hit = ZoneRailHover.hit(point, from: previous, stacks: stacks, tiles: tiles, dockAutoHidesOnLeft: DockAutoHide.hidesOnLeft, shownID: rail.shownID)
+        let wasShown = rail.shownID
+        let wasDue = rail.nextTime
         rail.pointer(hit: hit, at: now)
+        if rail.shownID == wasShown && rail.nextTime == wasDue { return }
         railShownID = rail.shownID
         scheduleRail(now: now)
         ZoneTabOverlay.show(stacks, revealed: rail.shownID)

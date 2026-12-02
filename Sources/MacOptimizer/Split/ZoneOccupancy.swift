@@ -109,6 +109,9 @@ final class ZoneTabWatch {
     private var screenToken: NSObjectProtocol?
     private var mouseMonitor: Any?
     private var moveMonitor: Any?
+    private var eventTap: CFMachPort?
+    private var tapSource: CFRunLoopSource?
+    private var lastPointer: CGPoint?
     private let notes: [CFString] = [
         kAXWindowCreatedNotification as CFString,
         kAXWindowMovedNotification as CFString,
@@ -140,9 +143,7 @@ final class ZoneTabWatch {
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { _ in
             ZoneTabWatch.shared.schedule()
         }
-        moveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { _ in
-            ZoneTabWatch.shared.notePointer()
-        }
+        installPointerTap()
         resync()
         noteMoved()
     }
@@ -160,16 +161,45 @@ final class ZoneTabWatch {
         mouseMonitor = nil
         if let moveMonitor { NSEvent.removeMonitor(moveMonitor) }
         moveMonitor = nil
+        if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: false) }
+        if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
+        eventTap = nil
+        tapSource = nil
+        lastPointer = nil
         started = false
         ZoneTabOverlay.show([])
     }
 
-    /// 指针移动只做热区判断，不重新读窗口列表。
-    func notePointer() {
+    /// 全局鼠标移动监听收不到连续的 mouseMoved。用只听不拦的事件钩，第一次划过左缘就能判中。
+    private func installPointerTap() {
+        let mask = (1 << CGEventType.mouseMoved.rawValue)
+            | (1 << CGEventType.leftMouseDragged.rawValue)
+            | (1 << CGEventType.rightMouseDragged.rawValue)
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: CGEventMask(mask), callback: zoneRailEventTap, userInfo: nil) else {
+            moveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { _ in
+                let screen = NSEvent.mouseLocation
+                let height = SplitController.shared.screens.primaryHeight
+                ZoneTabWatch.shared.notePointer(at: CGPoint(x: screen.x, y: height - screen.y))
+            }
+            return
+        }
+        eventTap = tap
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        tapSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    func reenableTap() {
+        if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
+    }
+
+    /// 指针移动只做热区判断，不重新读窗口列表。坐标与窗口列表相同（主屏左上、y 向下）。
+    func notePointer(at point: CGPoint) {
         guard started, !MOTests.active else { return }
-        let mouse = NSEvent.mouseLocation
-        let height = SplitController.shared.screens.primaryHeight
-        WorkController.shared.notePointer(CGPoint(x: mouse.x, y: height - mouse.y))
+        let previous = lastPointer
+        lastPointer = point
+        WorkController.shared.notePointer(point, from: previous)
     }
 
     /// 布局或本程序自己移动了窗口：已经在跑就立刻对一下，测试里不碰真实窗口。
@@ -224,4 +254,14 @@ final class ZoneTabWatch {
 
 private func zoneTabAXCallback(_ observer: AXObserver, _ element: AXUIElement, _ notification: CFString, _ refcon: UnsafeMutableRawPointer?) {
     DispatchQueue.main.async { ZoneTabWatch.shared.schedule() }
+}
+
+private func zoneRailEventTap(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent, _ refcon: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        ZoneTabWatch.shared.reenableTap()
+        return Unmanaged.passUnretained(event)
+    }
+    let point = event.location
+    DispatchQueue.main.async { ZoneTabWatch.shared.notePointer(at: point) }
+    return Unmanaged.passUnretained(event)
 }
