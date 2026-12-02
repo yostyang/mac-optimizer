@@ -422,14 +422,26 @@ final class WorkController: ObservableObject {
         return zoneNotice
     }
 
-    /// 点左侧图标：只把这扇已经打开的窗口提到前面，不改别人的位置，不改图标顺序，不启动、不退出。
+    /// 点左侧图标：激活这扇窗口所在的、已经在运行的应用，再把它提到前面。
+    /// 不改别人的位置，不改图标顺序，不启动、不退出。
     @discardableResult
     func selectTab(_ windowID: UInt32, in stackID: String) -> String {
         guard let index = stacks.firstIndex(where: { $0.id == stackID }), let next = stacks[index].selecting(windowID), ZoneTabSwitch.windowToRaise(windowID, in: stacks[index]) != nil else {
             zoneNotice = L.text("这个标签已经不在了。没有移动窗口，也没有启动应用。", "That tab is gone. No window was moved, and no app was launched.")
             return zoneNotice
         }
-        guard let raiser = mover as? ZoneWindowRaising, raiser.raise(id: windowID) else {
+        guard let raiser = mover as? ZoneWindowRaising else {
+            zoneNotice = L.text("没能把这个窗口切到前面。位置没有改，也没有退出任何应用。", "Could not bring that window forward. Positions were not changed, and no app was quit.")
+            return zoneNotice
+        }
+        let pid = windows.first { $0.id == windowID }?.pid ?? listing.liveWindows().first { $0.id == windowID }?.pid ?? 0
+        let brought: Bool
+        if let activator = mover as? ZoneAppActivating {
+            brought = ZoneFrontSequence.bring(id: windowID, pid: pid, raise: { raiser.raise(id: $0) }, activate: { activator.activate(pid: $0) })
+        } else {
+            brought = ZoneFrontSequence.bring(id: windowID, pid: pid, raise: { raiser.raise(id: $0) }, activate: nil)
+        }
+        guard brought else {
             zoneNotice = L.text("没能把这个窗口切到前面。位置没有改，也没有退出任何应用。", "Could not bring that window forward. Positions were not changed, and no app was quit.")
             return zoneNotice
         }

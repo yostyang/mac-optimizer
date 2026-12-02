@@ -364,7 +364,7 @@ struct WorkStore {
 
 // MARK: - 系统窗口（只读列举 + 按缓存的 AX 元素移动；没有启动或退出入口）
 
-final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving, ZoneWindowRaising {
+final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving, ZoneWindowRaising, ZoneAppActivating {
     static let shared = SystemWorkWindows()
     private var ax: [UInt32: AXUIElement] = [:]
 
@@ -406,9 +406,27 @@ final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving, ZoneWindowRa
     }
 
     func currentFrame(id: UInt32) -> CGRect? { ax[id].flatMap(Self.axFrame) }
+
+    /// 只激活已经在跑的进程。`processIdentifier` 对不上就返回 nil，不会启动。
+    /// 微信和 QQ 不吃单独的 AXRaise：应用不在前面时，窗口仍留在当前应用后面。
+    func activate(pid: pid_t) -> Bool {
+        guard pid > 0, pid != getpid(), let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        if app.isHidden { app.unhide() }
+        let appEl = AXUIElementCreateApplication(pid)
+        let frontmost = AXUIElementSetAttributeValue(appEl, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
+        let activated = app.activate(options: [.activateIgnoringOtherApps])
+        return frontmost || activated
+    }
+
+    /// 窗口元素还在就返回 true。AXRaise 的状态码不算失败：有的应用会报错，但仍会在激活之后露出这扇窗口。
+    /// 接着把这扇标成主窗口，避免同一个应用里另一扇被带到前面。
     func raise(id: UInt32) -> Bool {
+        if ax[id] == nil { _ = liveWindows() }
         guard let el = ax[id] else { return false }
-        return AXUIElementPerformAction(el, kAXRaiseAction as CFString) == .success
+        _ = AXUIElementPerformAction(el, kAXRaiseAction as CFString)
+        AXUIElementSetAttributeValue(el, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        return true
     }
     func move(id: UInt32, to frame: CGRect) -> CGRect? {
         guard let el = ax[id] else { return nil }

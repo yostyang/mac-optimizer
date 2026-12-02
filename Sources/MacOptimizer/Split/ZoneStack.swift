@@ -2,6 +2,7 @@
 // 分区矩形仍来自现有布局（带鱼屏默认 1:2:1，即 25/50/25；右栏上下拆分不变）。
 // 叠放不启动应用，也不退出任何应用。
 import CoreGraphics
+import Darwin
 import Foundation
 
 enum WindowRole: Equatable, Codable {
@@ -181,5 +182,22 @@ enum ZoneTabSwitch {
 
 protocol ZoneWindowRaising: AnyObject {
     /// 把已经打开的窗口提到前面。窗口不在了就返回 false。不得启动或退出应用。
+    /// AXRaise 被接受不等于窗口已经压过别的应用。微信和 QQ 还要先激活那个已在运行的进程。
     func raise(id: UInt32) -> Bool
+}
+
+protocol ZoneAppActivating: AnyObject {
+    /// 把已经在运行的应用带到前面。进程不在了返回 false。不得启动新进程，也不得退出。
+    func activate(pid: pid_t) -> Bool
+}
+
+/// 点图标时先激活应用，再 raise 那一扇窗口。只 raise 的话，微信和 QQ 会留在当前应用后面。
+enum ZoneFrontSequence {
+    @discardableResult
+    static func bring(id: UInt32, pid: pid_t, raise: (UInt32) -> Bool, activate: ((pid_t) -> Bool)?) -> Bool {
+        if pid > 0 {
+            _ = activate?(pid)
+        }
+        return raise(id)
+    }
 }
