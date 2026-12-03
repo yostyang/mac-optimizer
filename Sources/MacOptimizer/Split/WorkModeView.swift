@@ -13,6 +13,7 @@ final class WorkController: ObservableObject {
     @Published var restorePlan: WorkPlan?
     @Published var zoneSteps: [AppZonePlanner.Step]?
     @Published var stacks: [ZoneStack] = []
+    @Published var railShownID: String?
     @Published var notice = ""
     @Published var zoneNotice = ""
     @Published var undoMoveLabel = ""
@@ -77,13 +78,77 @@ final class WorkController: ObservableObject {
             self.restorePlan = nil
             self.zoneSteps = nil
             self.stacks = []
+            self.rail = ZoneRailClock()
+            self.railShownID = nil
+            self.railTimer?.cancel()
             self.refresh()
         }
     }
 
-    func refresh() {
+    func refresh() { _ = refreshObservedTabs() }
+
+    /// 按窗口现在的位置决定哪些区准备左侧图标。预览还没确认时不改页里的预览，也不为此把浮层抬起来。
+    /// 图标顺序保持第一次看见的先后。高亮跟着当前最前面的窗口。不移动窗口，不启动应用，不退出应用。
+    @discardableResult
+    func refreshObservedTabs() -> [ZoneStack] {
         windows = listing.liveWindows()
+        if stagedZoneDisplay != nil {
+            revision += 1
+            return stacks
+        }
+        let tiles = ZoneTiles.current(displays: screens.displays, prefs: prefs, primaryHeight: screens.primaryHeight)
+        let built = ZoneOccupancy.stacks(windows: windows, displays: screens.displays, tiles: tiles, primaryHeight: screens.primaryHeight)
+        let merged = built.map { fresh -> ZoneStack in
+            var copy = fresh
+            let previous = stacks.first { $0.id == fresh.id }?.tabs ?? []
+            copy.tabs = ZoneRailOrder.merge(previous: previous, fresh: fresh.tabs)
+            copy.selectedID = fresh.selectedID
+            return copy
+        }
+        if let shown = rail.shownID, !merged.contains(where: { $0.id == shown }) {
+            rail.shownID = nil
+            railShownID = nil
+        }
+        stacks = merged
+        ZoneTabOverlay.show(stacks, revealed: rail.shownID)
         revision += 1
+        return stacks
+    }
+
+    /// 指针到了某个已准备好的区的左缘，图标条才滑出来。离开热区和图标条之后稍等再藏起来。
+    /// 测试传入时间，避免真的等。不移动窗口。
+    func notePointer(_ point: CGPoint, from previous: CGPoint? = nil, now: TimeInterval = Date().timeIntervalSinceReferenceDate) {
+        guard stagedZoneDisplay == nil else { return }
+        let tiles = ZoneTiles.current(displays: screens.displays, prefs: prefs, primaryHeight: screens.primaryHeight)
+        let hit = ZoneRailHover.hit(point, from: previous, stacks: stacks, tiles: tiles, dockAutoHidesOnLeft: DockAutoHide.hidesOnLeft, shownID: rail.shownID)
+        let wasShown = rail.shownID
+        let wasDue = rail.nextTime
+        rail.pointer(hit: hit, at: now)
+        if rail.shownID == wasShown && rail.nextTime == wasDue { return }
+        railShownID = rail.shownID
+        scheduleRail(now: now)
+        ZoneTabOverlay.show(stacks, revealed: rail.shownID)
+        revision += 1
+    }
+
+    private var rail = ZoneRailClock()
+    private var railTimer: DispatchWorkItem?
+
+    private func scheduleRail(now: TimeInterval) {
+        railTimer?.cancel()
+        guard !MOTests.active, let when = rail.nextTime else { return }
+        let delay = max(0, when - now)
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let t = Date().timeIntervalSinceReferenceDate
+            self.rail.flush(t)
+            self.railShownID = self.rail.shownID
+            ZoneTabOverlay.show(self.stacks, revealed: self.rail.shownID)
+            self.revision += 1
+            self.scheduleRail(now: t)
+        }
+        railTimer = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     func toggle(_ id: UInt32) {
@@ -221,7 +286,7 @@ final class WorkController: ObservableObject {
             undoMoveLabel = L.text("撤销这次恢复", "Undo this restore")
         }
         notice = outcome.summary(en: L.en)
-        revision += 1
+        _ = refreshObservedTabs()
         return notice
     }
 
@@ -237,9 +302,7 @@ final class WorkController: ObservableObject {
         let result = WorkApply.undo(items, mover: mover)
         notice = WorkApply.undoSummary(restored: result.restored, skipped: result.skipped, en: L.en)
         zoneNotice = notice
-        stacks = []
-        ZoneTabOverlay.show([])
-        revision += 1
+        _ = refreshObservedTabs()
         return notice
     }
 
@@ -262,7 +325,7 @@ final class WorkController: ObservableObject {
         }
         rememberZones(previous, label: L.text("撤销「\(name)」的分区指定", "Undo \(name)'s zone assignment"))
         if zone.joinsStack {
-            zoneNotice = L.text("已把「\(name)」叠进这个区。还没有移动窗口。确认应用后，可以用区底部的标签切换。", "Stacked \(name) into this zone. No window has moved. After you apply, the tab bar at the bottom of the zone switches among them.")
+            zoneNotice = L.text("已把「\(name)」叠进这个区。还没有移动窗口。确认应用后，移到这个区的左缘，图标条会滑出来。", "Stacked \(name) into this zone. No window has moved. After you apply, move to the left edge of the zone and the icon rail slides out.")
         } else if role != .front {
             zoneNotice = L.text("已把「\(name)」的\(role.text(en: false))指定到这个区。还没有移动窗口，可以撤销这次指定。", "Assigned \(role.text(en: true)) of \(name) to this zone. No window has moved. You can undo this assignment.")
         } else {
@@ -332,7 +395,7 @@ final class WorkController: ObservableObject {
         stagedZoneDisplay = nil
         zoneSteps = nil
         zoneNotice = L.text("已取消预览，窗口没有移动。", "Preview cancelled. No window was moved.")
-        revision += 1
+        _ = refreshObservedTabs()
     }
 
     @discardableResult
@@ -349,7 +412,7 @@ final class WorkController: ObservableObject {
         if let raiser = mover as? ZoneWindowRaising {
             for stack in stacks { _ = raiser.raise(id: stack.selectedID) }
         }
-        ZoneTabOverlay.show(stacks)
+        _ = refreshObservedTabs()
         if !outcome.undo.isEmpty {
             moveUndo = outcome.undo
             undoMoveLabel = L.text("撤销这次分区", "Undo this placement")
@@ -359,19 +422,31 @@ final class WorkController: ObservableObject {
         return zoneNotice
     }
 
-    /// 点底部标签：只把这扇已经打开的窗口提到前面，不改别人的位置，不启动、不退出。
+    /// 点左侧图标：激活这扇窗口所在的、已经在运行的应用，再把它提到前面。
+    /// 不改别人的位置，不改图标顺序，不启动、不退出。
     @discardableResult
     func selectTab(_ windowID: UInt32, in stackID: String) -> String {
         guard let index = stacks.firstIndex(where: { $0.id == stackID }), let next = stacks[index].selecting(windowID), ZoneTabSwitch.windowToRaise(windowID, in: stacks[index]) != nil else {
             zoneNotice = L.text("这个标签已经不在了。没有移动窗口，也没有启动应用。", "That tab is gone. No window was moved, and no app was launched.")
             return zoneNotice
         }
-        guard let raiser = mover as? ZoneWindowRaising, raiser.raise(id: windowID) else {
+        guard let raiser = mover as? ZoneWindowRaising else {
+            zoneNotice = L.text("没能把这个窗口切到前面。位置没有改，也没有退出任何应用。", "Could not bring that window forward. Positions were not changed, and no app was quit.")
+            return zoneNotice
+        }
+        let pid = windows.first { $0.id == windowID }?.pid ?? listing.liveWindows().first { $0.id == windowID }?.pid ?? 0
+        let brought: Bool
+        if let activator = mover as? ZoneAppActivating {
+            brought = ZoneFrontSequence.bring(id: windowID, pid: pid, raise: { raiser.raise(id: $0) }, activate: { activator.activate(pid: $0) })
+        } else {
+            brought = ZoneFrontSequence.bring(id: windowID, pid: pid, raise: { raiser.raise(id: $0) }, activate: nil)
+        }
+        guard brought else {
             zoneNotice = L.text("没能把这个窗口切到前面。位置没有改，也没有退出任何应用。", "Could not bring that window forward. Positions were not changed, and no app was quit.")
             return zoneNotice
         }
         stacks[index] = next
-        ZoneTabOverlay.show(stacks)
+        ZoneTabOverlay.show(stacks, revealed: rail.shownID)
         let tab = next.tabs.first { $0.windowID == windowID }
         let name = tab?.label(en: L.en) ?? ""
         zoneNotice = L.text("已切换到「\(name)」。窗口仍在这个区里。", "Switched to “\(name)”. The window stays in this zone.")
@@ -439,6 +514,9 @@ final class WorkController: ObservableObject {
         restorePlan = nil
         zoneSteps = nil
         stacks = []
+        rail = ZoneRailClock()
+        railShownID = nil
+        railTimer?.cancel()
         notice = ""
         zoneNotice = ""
         undoMoveLabel = ""
@@ -591,8 +669,8 @@ struct WorkFeatures: View {
         let assigned = Dictionary(savedZones.filter { if case .front = $0.role { return true }; return false }.map { ($0.appKey, $0) }, uniquingKeysWith: { _, latest in latest })
         return VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: L.text("应用默认分区", "Default app zones"))
-            Text(L.text("把常用应用指定到一个区。例如浏览器放左侧或中间，微信放右侧；右栏已上下拆分时，可以分别放上半区和下半区。同一个应用的多扇窗口可以分别指定。再放进已有窗口的区时会叠在一起，区底部有标签用来切换。不会启动没打开的应用，也不会退出任何应用。",
-                        "Assign an app to one zone. Browsers can go on the left or in the middle, and WeChat on the right. If the right column is split, the upper and lower halves can be assigned separately. Extra windows of the same app can each get a zone. Dropping another window into an occupied zone stacks them, and a tab bar at the bottom of the zone switches among them. Apps that are not open are not launched, and no app is quit."))
+            Text(L.text("把常用应用指定到一个区。例如浏览器放左侧或中间，微信放右侧；右栏已上下拆分时，可以分别放上半区和下半区。同一个应用的多扇窗口可以分别指定。再放进已有窗口的区时会叠在一起，移到区的左缘可以用竖排图标切换。" + ZoneTabCopy.auto(en: false) + "不会启动没打开的应用，也不会退出任何应用。",
+                        "Assign an app to one zone. Browsers can go on the left or in the middle, and WeChat on the right. If the right column is split, the upper and lower halves can be assigned separately. Extra windows of the same app can each get a zone. Dropping another window into an occupied zone stacks them, and moving to the left edge of the zone shows a vertical icon rail. " + ZoneTabCopy.auto(en: true) + " Apps that are not open are not launched, and no app is quit."))
                 .font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
             if weights == nil || names.isEmpty {
                 StateLine(kind: .unknown, text: L.text("这块屏幕还没选分区", "This display has no split layout yet"),
@@ -662,9 +740,15 @@ struct WorkFeatures: View {
                     .accessibilityIdentifier("zone.notice")
             }
             ForEach(work.stacks) { stack in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L.text("\(stack.zoneName) · 底部标签", "\(stack.zoneName) · tabs")).font(DS.sub()).foregroundColor(DS.text.secondary)
-                    ZoneTabBarView(stack: stack) { id in _ = work.selectTab(id, in: stack.id) }
+                if work.railShownID == stack.id {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L.text("\(stack.zoneName) · 左侧图标", "\(stack.zoneName) · icons")).font(DS.sub()).foregroundColor(DS.text.secondary)
+                        ZoneRailView(stack: stack) { id in _ = work.selectTab(id, in: stack.id) }
+                    }
+                } else {
+                    Text(L.text("\(stack.zoneName)：移到左缘会滑出图标", "\(stack.zoneName): move to the left edge to show the icons"))
+                        .font(DS.sub()).foregroundColor(DS.text.secondary)
+                        .accessibilityIdentifier("zone.rail.armed.\(stack.id)")
                 }
             }
         }

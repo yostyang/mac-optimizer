@@ -275,7 +275,9 @@ extension SplitController {
     /// 复查后再放一次：不改撤销位置。返回是否到位
     func replaceDragged(_ d: DragGesture.Drop) -> Bool {
         guard driver.trusted(), driver.arm(d.window.handle) != nil else { return false }
-        return !DragGesture.needsRetry(target: d.target, actual: driver.setFocused(d.target))
+        let placed = !DragGesture.needsRetry(target: d.target, actual: driver.setFocused(d.target))
+        if placed { ZoneTabWatch.shared.noteMoved() }
+        return placed
     }
     /// 把拖动中的窗口放进落区；撤销回到拖动前的位置
     func placeDragged(_ d: DragGesture.Drop) -> String {
@@ -283,7 +285,10 @@ extension SplitController {
         guard driver.arm(d.window.handle) != nil else { return "「\(d.window.name)」的窗口已关闭" }
         let got = driver.setFocused(d.target)
         let o = SplitLayout.classify(target: d.target, actual: got)
-        if o != .notMovable { rememberUndo(frame: d.original, target: SplitTarget(pid: d.window.pid, name: d.window.name), window: d.window.handle) }
+        if o != .notMovable {
+            rememberUndo(frame: d.original, target: SplitTarget(pid: d.window.pid, name: d.window.name), window: d.window.handle)
+            ZoneTabWatch.shared.noteMoved()
+        }
         let zone = "第 \(d.zone + 1) 区"
         switch o {
         case .ok: return "已把 \(d.window.name) 放到\(zone)"

@@ -224,11 +224,16 @@ enum V219Tests {
         let placed = split.prefs.zones("T219", in: screen.visible)!.map { SplitLayout.toAX($0, primaryHeight: 900) }
         T.check(world.frames[41] == placed[0] && world.frames[44] == placed[0] && world.frames[42] == placed[0], "三扇窗口叠进左侧区")
         T.check(world.frames[43] == CGRect(x: 30, y: 30, width: 260, height: 260), "没有指定的 Telegram 留在原地")
+        let keepDock = DockAutoHide.leftOverride
+        DockAutoHide.leftOverride = false
+        defer { DockAutoHide.leftOverride = keepDock }
+        let edge = ZoneRailLayout.hotEdge(in: placed[0], leftmost: true, dockAutoHidesOnLeft: false)
+        work.notePointer(CGPoint(x: edge.midX, y: edge.midY), now: 0)
         for (name, appearance) in [("浅色", NSAppearance.Name.aqua), ("深色", NSAppearance.Name.darkAqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
             w.appearance = NSAppearance(named: appearance)
             T.settle(0.25)
-            T.check(T.waitUntil(2) { T.find1(root, id: "zone.tab.41") != nil && T.find1(root, id: "zone.tab.44") != nil && T.find1(root, id: "zone.tab.42") != nil }, "\(name)下底部标签列出叠放的窗口")
+            T.check(T.waitUntil(2) { T.find1(root, id: "zone.tab.41") != nil && T.find1(root, id: "zone.tab.44") != nil && T.find1(root, id: "zone.tab.42") != nil }, "\(name)下移到左缘后，竖排图标列出叠放的窗口")
         }
         let raisedBefore = world.raised.count
         T.find(root, id: "zone.tab.44")?.press()

@@ -177,6 +177,7 @@ struct SplitPrefs {
             if c.removeValue(forKey: uuid) != nil { d.set(c, forKey: k) }
         }
         removeV2(uuid)
+        ZoneTabWatch.shared.schedule()
     }
     // 自定义比例：每块屏幕 2–4 栏，与固定模板二选一。
     // 2.14 起存百分比（split.customPct）；2.10–2.13 的 1–9 权重（split.custom）读取时换算，旧键不删，便于回退旧版。
@@ -199,6 +200,7 @@ struct SplitPrefs {
         var c = (d.dictionary(forKey: customKey) as? [String: [Int]]) ?? [:]
         c[uuid] = p; d.set(c, forKey: customKey)
         writeV2(SplitLayoutV2(displayID: uuid, columnPercents: p, rowPercentsByColumn: p.indices.map { old.indices.contains($0) ? old[$0] : [] }))
+        ZoneTabWatch.shared.schedule()
     }
     /// 这块屏幕当前生效的各栏权重（固定模板或自定义）；未启用返回 nil
     func weights(_ uuid: String) -> [CGFloat]? { template(uuid)?.weights ?? custom(uuid)?.map { CGFloat($0) } }
@@ -229,6 +231,7 @@ struct SplitPrefs {
             ? r.indices.map { i in r[i] == 2 ? (old.indices.contains(i) && old[i].count == 2 ? old[i] : [50, 50]) : [] }
             : Array(repeating: [], count: cols.count)
         writeV2(SplitLayoutV2(displayID: uuid, columnPercents: cols, rowPercentsByColumn: rp))
+        ZoneTabWatch.shared.schedule()
     }
     /// 设置某一栏的上下比例（nil = 不拆分）。比例不合法时不保存并返回 false
     @discardableResult func setRowPercents(_ value: [Int]?, column i: Int, for uuid: String) -> Bool {
@@ -240,6 +243,7 @@ struct SplitPrefs {
         // 旧版只能表达「平分 / 不分」：旧键只写 1 / 2，不写新比例
         var m = (d.dictionary(forKey: rowsKey) as? [String: [Int]]) ?? [:]
         m[uuid] = rp.map { $0.count == 2 ? 2 : 1 }; d.set(m, forKey: rowsKey)
+        ZoneTabWatch.shared.schedule()
         return rowPercents(uuid) == rp
     }
     /// D5：「恢复默认比例」只作用于这块屏幕：两栏 50 / 50、不上下拆分，仍保持自定义布局启用；间距与其他屏幕不动，不移动窗口
@@ -280,7 +284,10 @@ struct SplitPrefs {
         guard let v = d.object(forKey: gapKey) as? Int else { return SplitLayout.gap }
         return CGFloat(min(max(v, Self.gapRange.lowerBound), Self.gapRange.upperBound))
     }
-    func setGap(_ v: Int) { d.set(min(max(v, Self.gapRange.lowerBound), Self.gapRange.upperBound), forKey: gapKey) }
+    func setGap(_ v: Int) {
+        d.set(min(max(v, Self.gapRange.lowerBound), Self.gapRange.upperBound), forKey: gapKey)
+        ZoneTabWatch.shared.schedule()
+    }
     /// 这块屏幕的全部区（AppKit 坐标），唯一入口：模板或自定义比例 + 上下平分 + 间距
     func zones(_ uuid: String, in visible: CGRect) -> [CGRect]? {
         guard let ws = weights(uuid) else { return nil }
@@ -344,7 +351,10 @@ final class SplitController: ObservableObject {
         let target = SplitLayout.toAX(r, primaryHeight: screens.primaryHeight)
         let got = driver.setFocused(target)
         let o = SplitLayout.classify(target: target, actual: got)
-        if o != .notMovable { undo = cur; undoTarget = tg; undoWindow = win }
+        if o != .notMovable {
+            undo = cur; undoTarget = tg; undoWindow = win
+            ZoneTabWatch.shared.noteMoved()
+        }
         tracker.reactivate(tg)
         switch o {
         case .ok: return report("已把 \(tg.name) 放到\(label)")
@@ -364,6 +374,7 @@ final class SplitController: ObservableObject {
         }
         _ = driver.setFocused(u); undo = nil; undoTarget = nil; undoWindow = nil
         tracker.reactivate(tg)
+        ZoneTabWatch.shared.noteMoved()
         return report("已把 \(tg.name) 撤销归位")
     }
     func rememberUndo(frame: CGRect, target: SplitTarget, window: AnyObject?) { undo = frame; undoTarget = target; undoWindow = window }
