@@ -1,6 +1,6 @@
 # Mac 一键优化 · 开发交接
 
-更新：2026-12-02 · 代码版本 **2.19.4**（`CFBundleVersion` 仍为 50） · 已发布最新版 **2.19.0（50）** · 最低系统 macOS 13（各版本内容见文末分节，最新在最后）
+更新：2026-12-09 · 代码版本 **2.19.5**（`CFBundleVersion` 52） · 已发布最新版 **2.19.0（50）** · 最低系统 macOS 13（各版本内容见文末分节，最新在最后）
 
 界面规则的现行入口是 [docs/ui-spec-2.16.md](docs/ui-spec-2.16.md)：颜色、字号、内边距、布局门槛、对比度口径和 N1–N10 状态都记在那里；本文只讲怎么跑起来和每个版本的实现细节。
 
@@ -391,6 +391,15 @@
 
 - **工作模式**：`WorkMode.swift` / `WorkModeView.swift`。只保存用户勾选的窗口（bundle id，没有 bundle id 时用应用名）及其相对所在显示器可用区域的位置和大小，键 `work.layouts.v1`。恢复必须先预览；确认时再核对一次。显示器不在当前排列、窗口放不进现在的可用区域、应用没开、窗口标题对不上或有多个同名窗口、窗口不可移动，都会跳过并写明原因。能放的照放。不启动应用，不退出任何应用。保存、删除、重命名和这次窗口移动各自可以撤销一步。
 - **应用默认分区**：`AppZones.swift`。一个应用在一块屏幕上指定一个区（栏 + 整栏 / 上 / 下），键 `split.appZones.v1`。右栏已经上下拆分时，两个应用可以分别放上半区和下半区。2.18 的记录没有 `role` / `joinsStack`，读出来仍是最前面的窗口、不叠放。没打开的应用跳过，不启动。
+
+## 2.19.5（性能止血与并发/进程加固）
+
+- **叠放图标条低占用**：`ZoneTabWatch` 改为按需启停全局 `CGEvent` 鼠标监听（`setPointerTracking(enabled:)`），无叠放区时完全休眠；事件回调已在主 RunLoop 上时直接调用 `notePointer`，不再每帧额外 `DispatchQueue.main.async`。
+- **指针热路径缓存**：`WorkController.notePointer` 在无叠放区且浮层未显示时立即返回；`refreshObservedTabs()` 缓存当前屏幕分区与 `DockAutoHide.hidesOnLeft`，指针移动不再每像素重算布局或反复读取 `com.apple.dock` 偏好。
+- **图标与浮层复用**：`ZoneAppIcon` 按 `appKey` 缓存应用图标（上限 128）；`ZoneTabOverlay` 通过轻量 `ZoneRailModel` 更新已有 `NSHostingView`，避免仅切换高亮时重建整棵视图树。
+- **消除后台 `DispatchQueue.main.sync`**：`DisplayManager`（`setProfile` / `setDDC`）改用 `stateLock` 无阻塞核对 `epoch` / 显示器连接状态 / DDC 令牌；`EnergyTracker.save()` 改为非阻塞异步快照写盘。未改动 `ChargeCore` / `ChargeHelper`，助手签名哈希保持不变。
+- **统一子进程读取**：`RealBTSource.classic()` 改走 `ProcessRunner.run(..., timeout: 5)`；`SpeedTest24` 改为 `readabilityHandler` 持续排空输出（上限 `ProcessRunner.outputLimit`），且 `cancel()` 立即回到 `.idle` 而不再误落 `.failed`。
+- **自检**：新增 `V2195Tests.swift`（9 项）；`fontlint.sh`、`statelint.sh`、`safety-tests.sh`（52/0）均通过。真机需补跑 `SWIFTFLAGS=-disable-sandbox ./test.sh` 与 `./measure.sh`。
 
 ## 2.19.4（点图标时同时激活应用）
 

@@ -103,6 +103,7 @@ final class ZoneTabWatch {
     static let quiet: TimeInterval = 0.45
 
     private(set) var started = false
+    private(set) var pointerTapActive = false
     private var pending: DispatchWorkItem?
     private var observers: [pid_t: AXObserver] = [:]
     private var workspaceTokens: [NSObjectProtocol] = []
@@ -143,7 +144,6 @@ final class ZoneTabWatch {
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { _ in
             ZoneTabWatch.shared.schedule()
         }
-        installPointerTap()
         resync()
         noteMoved()
     }
@@ -159,6 +159,36 @@ final class ZoneTabWatch {
         screenToken = nil
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         mouseMonitor = nil
+        teardownPointerTap()
+        started = false
+        ZoneTabOverlay.show([])
+    }
+
+    /// 2.19.5：只在存在叠放区时开启全局鼠标监听，无叠放区时彻底休眠以保持零额外 CPU 开销。
+    func setPointerTracking(enabled: Bool) {
+        guard started, !MOTests.active else { return }
+        if enabled == pointerTapActive { return }
+        pointerTapActive = enabled
+        if enabled {
+            if let eventTap {
+                CGEvent.tapEnable(tap: eventTap, enable: true)
+            } else if moveMonitor == nil {
+                installPointerTap()
+            }
+        } else {
+            lastPointer = nil
+            if let eventTap {
+                CGEvent.tapEnable(tap: eventTap, enable: false)
+            }
+            if let moveMonitor {
+                NSEvent.removeMonitor(moveMonitor)
+                self.moveMonitor = nil
+            }
+        }
+    }
+
+    private func teardownPointerTap() {
+        pointerTapActive = false
         if let moveMonitor { NSEvent.removeMonitor(moveMonitor) }
         moveMonitor = nil
         if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: false) }
@@ -166,8 +196,6 @@ final class ZoneTabWatch {
         eventTap = nil
         tapSource = nil
         lastPointer = nil
-        started = false
-        ZoneTabOverlay.show([])
     }
 
     /// 全局鼠标移动监听收不到连续的 mouseMoved。用只听不拦的事件钩，第一次划过左缘就能判中。
@@ -187,16 +215,16 @@ final class ZoneTabWatch {
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         tapSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
+        CGEvent.tapEnable(tap: tap, enable: pointerTapActive)
     }
 
     func reenableTap() {
-        if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
+        if pointerTapActive, let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
     }
 
     /// 指针移动只做热区判断，不重新读窗口列表。坐标与窗口列表相同（主屏左上、y 向下）。
     func notePointer(at point: CGPoint) {
-        guard started, !MOTests.active else { return }
+        guard started, pointerTapActive, !MOTests.active else { return }
         let previous = lastPointer
         lastPointer = point
         WorkController.shared.notePointer(point, from: previous)
@@ -262,6 +290,10 @@ private func zoneRailEventTap(_ proxy: CGEventTapProxy, _ type: CGEventType, _ e
         return Unmanaged.passUnretained(event)
     }
     let point = event.location
-    DispatchQueue.main.async { ZoneTabWatch.shared.notePointer(at: point) }
+    if Thread.isMainThread {
+        ZoneTabWatch.shared.notePointer(at: point)
+    } else {
+        DispatchQueue.main.async { ZoneTabWatch.shared.notePointer(at: point) }
+    }
     return Unmanaged.passUnretained(event)
 }

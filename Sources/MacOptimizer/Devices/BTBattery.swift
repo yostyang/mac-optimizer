@@ -154,19 +154,9 @@ final class RealBTSource: NSObject, BTSource, CBCentralManagerDelegate, CBPeriph
         guard CBManager.authorization != .denied && CBManager.authorization != .restricted else { return [:] }
         guard CBManager.authorization != .notDetermined || BTBattery.shared.userAsked else { return [:] }
         guard let executable = Bundle.main.executableURL else { return [:] }
-        let process = Process(), pipe = Pipe()
-        process.executableURL = executable; process.arguments = ["--read-classic-batteries"]
-        process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return [:] }
-        let timeout = DispatchWorkItem {
-            guard process.isRunning else { return }; process.terminate()
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
-        }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
-        defer { timeout.cancel(); try? pipe.fileHandleForReading.close() }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return [:] }
-        return (try? JSONDecoder().decode([String: Int].self, from: data)) ?? [:]
+        let result = ProcessRunner.run(executable.path, ["--read-classic-batteries"], timeout: 5)
+        guard result.succeeded else { return [:] }
+        return (try? JSONDecoder().decode([String: Int].self, from: Data(result.out.utf8))) ?? [:]
     }
     func keychron() -> [KeychronReading] { KeychronHID.read() }
     func keychronAccess() -> KeychronHID.Access { KeychronHID.access() }

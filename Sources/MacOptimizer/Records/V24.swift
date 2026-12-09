@@ -538,10 +538,12 @@ final class SpeedTest24: ObservableObject {
     @Published var elapsed = 0.0
     private var proc: Process?
     private var timer: Timer?
+    private var cancelled = false
     static let sampleInterval = 0.5, maxRuntime = 25
     func startIfStale() { if MOTests.active { return }; if phase != .running && (finished == nil || Date().timeIntervalSince(finished!) > 600) { start() } }
     func start() {
         guard phase != .running, !MOTests.active else { return }
+        cancelled = false
         down = []; up = []; result = nil; elapsed = 0; phase = .running
         let iface = TunDetect.primaryInterface()
         var last = IfCounters.read()[iface]; var lastT = Date(); let t0 = Date()
@@ -558,19 +560,57 @@ final class SpeedTest24: ObservableObject {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/networkQuality")
         p.arguments = ["-s", "-c", "-M", "\(Self.maxRuntime)"]
         let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-        p.terminationHandler = { [weak self] _ in
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let r = NQParse.parse(data)
-            DispatchQueue.main.async { self?.finish(r) }
+        let readLock = NSLock()
+        var buffer = Data()
+        let reader = pipe.fileHandleForReading
+        reader.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty { handle.readabilityHandler = nil; return }
+            readLock.lock()
+            let remaining = max(0, ProcessRunner.outputLimit - buffer.count)
+            if remaining > 0 { buffer.append(chunk.prefix(remaining)) }
+            readLock.unlock()
         }
-        do { try p.run(); proc = p } catch { finish(NQResult(error: "无法启动系统测速工具 networkQuality")) }
+        p.terminationHandler = { [weak self] _ in
+            reader.readabilityHandler = nil
+            let tail = reader.readDataToEndOfFile()
+            try? reader.close()
+            readLock.lock()
+            let remaining = max(0, ProcessRunner.outputLimit - buffer.count)
+            if remaining > 0, !tail.isEmpty { buffer.append(tail.prefix(remaining)) }
+            let data = buffer
+            readLock.unlock()
+            let r = NQParse.parse(data)
+            DispatchQueue.main.async {
+                guard let self, !self.cancelled else { return }
+                self.finish(r)
+            }
+        }
+        do {
+            try p.run()
+            try? pipe.fileHandleForWriting.close()
+            proc = p
+        } catch {
+            reader.readabilityHandler = nil
+            try? reader.close()
+            try? pipe.fileHandleForWriting.close()
+            finish(NQResult(error: "无法启动系统测速工具 networkQuality"))
+        }
     }
     func finish(_ r: NQResult) {
         timer?.invalidate(); timer = nil; proc = nil
         result = r; finished = Date(); phase = (r.downMbps == nil && r.upMbps == nil) ? .failed : .done
     }
-    /// 取消：只结束本应用自己启动的测速子进程
-    func cancel() { if let p = proc, p.isRunning { p.terminate() } }
+    /// 取消：只结束本应用自己启动的测速子进程，并立即回到空闲态
+    func cancel() {
+        cancelled = true
+        timer?.invalidate(); timer = nil
+        if let p = proc {
+            proc = nil
+            if p.isRunning { p.terminate() }
+        }
+        if phase == .running { phase = .idle }
+    }
     #if MO_TESTS
     func inject(_ r: NQResult?, down: [Double], up: [Double], phase: Phase) { result = r; self.down = down; self.up = up; self.phase = phase; finished = Date() }
     #endif

@@ -65,9 +65,26 @@ struct ZoneTabBarView: View {
     }
 }
 
+private final class ZoneRailModel: ObservableObject {
+    @Published var stack: ZoneStack
+    var onSelect: (UInt32) -> Void
+    init(stack: ZoneStack, onSelect: @escaping (UInt32) -> Void) {
+        self.stack = stack
+        self.onSelect = onSelect
+    }
+}
+
+private struct ZoneRailHostView: View {
+    @ObservedObject var model: ZoneRailModel
+    var body: some View {
+        ZoneRailView(stack: model.stack, onSelect: model.onSelect)
+    }
+}
+
 enum ZoneTabOverlay {
     static var sink: (([ZoneStack]) -> Void)?
     private static var panels: [String: NSPanel] = [:]
+    private static var models: [String: ZoneRailModel] = [:]
     private static var lastShown: [ZoneStack]?
     private static var lastRevealed: String?
 
@@ -82,6 +99,7 @@ enum ZoneTabOverlay {
         for (key, panel) in panels where !keep.contains(key) {
             panel.orderOut(nil)
             panels[key] = nil
+            models[key] = nil
         }
         let height = SplitController.shared.screens.primaryHeight
         for stack in stacks where stack.tabs.count >= 2 {
@@ -90,23 +108,32 @@ enum ZoneTabOverlay {
                 continue
             }
             let frame = SplitLayout.fromAX(ZoneRailLayout.rail(in: stack.rect, tabCount: stack.tabs.count), primaryHeight: height)
-            let panel = panels[stack.id] ?? NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            panels[stack.id] = panel
-            panel.level = .floating
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.hasShadow = true
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.hidesOnDeactivate = false
             let stackID = stack.id
-            let hosting = NSHostingView(rootView: ZoneRailView(stack: stack) { id in
-                _ = WorkController.shared.selectTab(id, in: stackID)
-            })
-            hosting.frame = NSRect(origin: .zero, size: frame.size)
-            hosting.autoresizingMask = [.width, .height]
+            let panel: NSPanel
+            if let existing = panels[stackID], let model = models[stackID] {
+                panel = existing
+                model.stack = stack
+            } else {
+                let created = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                created.level = .floating
+                created.isOpaque = false
+                created.backgroundColor = .clear
+                created.hasShadow = true
+                created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+                created.hidesOnDeactivate = false
+                let model = ZoneRailModel(stack: stack) { id in
+                    _ = WorkController.shared.selectTab(id, in: stackID)
+                }
+                let hosting = NSHostingView(rootView: ZoneRailHostView(model: model))
+                hosting.frame = NSRect(origin: .zero, size: frame.size)
+                hosting.autoresizingMask = [.width, .height]
+                created.contentView = hosting
+                panels[stackID] = created
+                models[stackID] = model
+                panel = created
+            }
             let samePlace = panel.isVisible && abs(panel.frame.minX - frame.minX) < 0.5 && abs(panel.frame.minY - frame.minY) < 0.5
                 && abs(panel.frame.width - frame.width) < 0.5 && abs(panel.frame.height - frame.height) < 0.5
-            panel.contentView = hosting
             if samePlace {
                 panel.setFrame(frame, display: true)
                 continue

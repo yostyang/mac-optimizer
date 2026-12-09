@@ -32,6 +32,11 @@ final class WorkController: ObservableObject {
     private var prefs: SplitPrefs { prefsProvider() }
     private var stagedLayoutID: UUID?
     private var stagedZoneDisplay: String?
+    private var cachedTiles: [ZoneTile] = []
+    private var hasCachedTiles = false
+    private var cachedDockHidesOnLeft: Bool?
+    /// 2.19.5：自检用计数，验证无叠放区或缓存命中时不会重复扫描屏幕与偏好。
+    private(set) var pointerEvalCount = 0
 
     init(listing: WorkWindowListing, mover: WorkWindowMoving, defaults: UserDefaults) {
         self.listing = listing
@@ -50,6 +55,10 @@ final class WorkController: ObservableObject {
         self.defaults = defaults
         store = WorkStore(defaults)
         zoneStore = AppZoneStore(defaults)
+        cachedTiles = []
+        hasCachedTiles = false
+        cachedDockHidesOnLeft = nil
+        pointerEvalCount = 0
         clearTransient()
         refresh()
         return { [weak self] in
@@ -61,6 +70,10 @@ final class WorkController: ObservableObject {
             self.prefsProvider = previous.4
             self.store = WorkStore(previous.2)
             self.zoneStore = AppZoneStore(previous.2)
+            self.cachedTiles = []
+            self.hasCachedTiles = false
+            self.cachedDockHidesOnLeft = nil
+            self.pointerEvalCount = 0
             self.draftName = flags.0
             self.selected = flags.1
             self.showSuggestions = flags.2
@@ -97,6 +110,9 @@ final class WorkController: ObservableObject {
             return stacks
         }
         let tiles = ZoneTiles.current(displays: screens.displays, prefs: prefs, primaryHeight: screens.primaryHeight)
+        cachedTiles = tiles
+        hasCachedTiles = true
+        cachedDockHidesOnLeft = DockAutoHide.hidesOnLeft
         let built = ZoneOccupancy.stacks(windows: windows, displays: screens.displays, tiles: tiles, primaryHeight: screens.primaryHeight)
         let merged = built.map { fresh -> ZoneStack in
             var copy = fresh
@@ -110,6 +126,7 @@ final class WorkController: ObservableObject {
             railShownID = nil
         }
         stacks = merged
+        ZoneTabWatch.shared.setPointerTracking(enabled: !merged.isEmpty)
         ZoneTabOverlay.show(stacks, revealed: rail.shownID)
         revision += 1
         return stacks
@@ -118,9 +135,11 @@ final class WorkController: ObservableObject {
     /// 指针到了某个已准备好的区的左缘，图标条才滑出来。离开热区和图标条之后稍等再藏起来。
     /// 测试传入时间，避免真的等。不移动窗口。
     func notePointer(_ point: CGPoint, from previous: CGPoint? = nil, now: TimeInterval = Date().timeIntervalSinceReferenceDate) {
-        guard stagedZoneDisplay == nil else { return }
-        let tiles = ZoneTiles.current(displays: screens.displays, prefs: prefs, primaryHeight: screens.primaryHeight)
-        let hit = ZoneRailHover.hit(point, from: previous, stacks: stacks, tiles: tiles, dockAutoHidesOnLeft: DockAutoHide.hidesOnLeft, shownID: rail.shownID)
+        guard stagedZoneDisplay == nil, (!stacks.isEmpty || rail.shownID != nil) else { return }
+        pointerEvalCount += 1
+        let tiles = hasCachedTiles ? cachedTiles : ZoneTiles.current(displays: screens.displays, prefs: prefs, primaryHeight: screens.primaryHeight)
+        let dockLeft = DockAutoHide.leftOverride ?? cachedDockHidesOnLeft ?? DockAutoHide.hidesOnLeft
+        let hit = ZoneRailHover.hit(point, from: previous, stacks: stacks, tiles: tiles, dockAutoHidesOnLeft: dockLeft, shownID: rail.shownID)
         let wasShown = rail.shownID
         let wasDue = rail.nextTime
         rail.pointer(hit: hit, at: now)

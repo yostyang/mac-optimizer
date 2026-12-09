@@ -396,6 +396,26 @@ final class DisplayManager: ObservableObject {
     private var ddcWork: [DDCOperationKey: DispatchWorkItem] = [:]
     private let ddcQueue = DispatchQueue(label: "display.ddc.operations", qos: .userInitiated)
     private let profileQueue = DispatchQueue(label: "display.profiles", qos: .utility)
+    /// 2.19.5：供后台队列无阻塞核对 epoch / 连接状态 / DDC 令牌，避免 DispatchQueue.main.sync 死锁风险。
+    private let stateLock = NSLock()
+    private var syncedEpoch = UUID()
+    private var syncedDisplays: [CGDirectDisplayID: String] = [:]
+    private var syncedDDCTokens: [DDCOperationKey: UUID] = [:]
+    private func syncWorkerState() {
+        stateLock.lock()
+        syncedEpoch = epoch
+        syncedDisplays = Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0.key) })
+        syncedDDCTokens = ddcTokens
+        stateLock.unlock()
+    }
+    private func isDisplayValid(revision: UUID, id: CGDirectDisplayID, key: String) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return syncedEpoch == revision && syncedDisplays[id] == key
+    }
+    private func isDDCValid(revision: UUID, key: DDCOperationKey, token: UUID) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return syncedEpoch == revision && syncedDDCTokens[key] == token
+    }
     private var revertWork: DispatchWorkItem?
     private var schedTimer: Timer?
     private var reconfigRegistered = false
@@ -436,6 +456,7 @@ final class DisplayManager: ObservableObject {
         ddc = ddc.filter { id, _ in displays.contains { display in display.id == id && previous.contains { $0.id == id && $0.key == display.key } } }
         for id in profileBusy { profileNotes[id] = "显示配置已变化，请核对刷新后的描述文件" }
         profileBusy = []; profileTokens = [:]
+        syncWorkerState()
         if !offline {
             let services = AVServiceDDC.externals()
             realChannels = [:]
@@ -479,9 +500,9 @@ final class DisplayManager: ObservableObject {
             profileNotes[id] = "未能恢复当前软件色温，未切换ICC；请重试关闭软件调光"
             return
         }
+        syncWorkerState()
         profileQueue.async {
-            let stillConnected = DispatchQueue.main.sync { self.epoch == revision && self.displays.contains { $0.id == id && $0.key == display.key } }
-            guard stillConnected else { return }
+            guard self.isDisplayValid(revision: revision, id: id, key: display.key) else { return }
             let ok = system.apply(id, url: url)
             var actual = system.read(id)
             for _ in 0..<8 where ok && !DisplayProfile.sameURL(actual.current, expected) { usleep(100_000); actual = system.read(id) }
@@ -540,16 +561,11 @@ final class DisplayManager: ObservableObject {
         let key = DDCOperationKey(display: id, code: code.rawValue), token = UUID(), revision = epoch
         ddcWork[key]?.cancel(); ddcTokens[key] = token; ddcPending[key] = value; ddcNotes[id] = "正在应用并核对…"
         lastDDCAttempt[id] = (code, value)
+        syncWorkerState()
         let work = DispatchWorkItem {
-            let valid = DispatchQueue.main.sync { self.epoch == revision && self.ddcTokens[key] == token }
-            guard valid else { return }
+            guard self.isDDCValid(revision: revision, key: key, token: token) else { return }
             let old = channel.read(code.rawValue)?.value
-            let ready = DispatchQueue.main.sync { () -> Bool in
-                guard self.epoch == revision && self.ddcTokens[key] == token else { return false }
-                if let old, self.originalDDC[display.key]?[code.rawValue] == nil { self.originalDDC[display.key, default: [:]][code.rawValue] = old }
-                return true
-            }
-            guard ready else { return }
+            guard self.isDDCValid(revision: revision, key: key, token: token) else { return }
             let sent = channel.write(code.rawValue, value)
             var actual: Int?
             if sent {
@@ -558,7 +574,9 @@ final class DisplayManager: ObservableObject {
             DispatchQueue.main.async {
                 guard self.epoch == revision else { return }
                 guard self.ddcTokens[key] == token else { return }
+                if let old, self.originalDDC[display.key]?[code.rawValue] == nil { self.originalDDC[display.key, default: [:]][code.rawValue] = old }
                 self.ddcPending.removeValue(forKey: key); self.ddcTokens.removeValue(forKey: key); self.ddcWork.removeValue(forKey: key)
+                self.syncWorkerState()
                 self.ddc[id]?.set(code, actual)
                 if sent && actual == value {
                     self.incompatibleDDC[display.key]?.remove(Self.compatibilityKey(code, value))

@@ -15,12 +15,21 @@ enum DockAutoHide {
 }
 
 enum ZoneAppIcon {
+    private static var cache: [String: NSImage] = [:]
+    private static let maxEntries = 128
+
     static func image(appKey: String) -> NSImage {
         let generic = NSImage(named: NSImage.applicationIconName) ?? NSImage()
         guard !appKey.isEmpty, !appKey.hasPrefix("name:") else { return generic }
+        if let hit = cache[appKey] { return hit }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appKey) else { return generic }
-        return NSWorkspace.shared.icon(forFile: url.path)
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        if cache.count >= maxEntries { cache.removeAll(keepingCapacity: true) }
+        cache[appKey] = icon
+        return icon
     }
+
+    static func clearCache() { cache.removeAll() }
 }
 
 enum ZoneRailLayout {

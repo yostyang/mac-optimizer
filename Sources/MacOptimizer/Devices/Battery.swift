@@ -182,7 +182,17 @@ final class EnergyTracker: ObservableObject {
     func stop() { timer?.cancel(); timer = nil; save() }
     func sampleNow() { q.async { self.sample() } }
     func save() {
-        let s = Thread.isMainThread ? store : DispatchQueue.main.sync { self.store }
+        if Thread.isMainThread {
+            Self.writeStore(store)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let snapshot = self.store
+                self.q.async { Self.writeStore(snapshot) }
+            }
+        }
+    }
+    private static func writeStore(_ s: EnergyStore) {
         if let d = try? JSONEncoder().encode(s) { try? d.write(to: EnergyTracker.fileURL, options: .atomic) }
     }
     private func appName(_ pid: Int32) -> String {
@@ -212,6 +222,8 @@ final class EnergyTracker: ObservableObject {
         prev = cur; prevT = now
         guard hadPrev, dt > 0 else { return }
         let liveRows = perApp.map { (app: $0.key, watts: $0.value / dt) }.sorted { $0.watts > $1.watts }.prefix(8)
+        let shouldSave = now.timeIntervalSince(lastSave) > 600
+        if shouldSave { lastSave = now }
         DispatchQueue.main.async {
             for (a, j) in perApp { self.store.add(a, joules: j, at: now) }
             self.store.markSampled(at: now)
@@ -219,8 +231,11 @@ final class EnergyTracker: ObservableObject {
             self.live = Array(liveRows)
             let h = Int(now.timeIntervalSince1970 / 3600)
             if h != self.lastHourChecked { if self.lastHourChecked != 0 { for (a, wh) in self.store.abnormal(now: now) { self.onDrain?(a, wh) } }; self.lastHourChecked = h }
+            if shouldSave {
+                let snapshot = self.store
+                self.q.async { Self.writeStore(snapshot) }
+            }
         }
-        if now.timeIntervalSince(lastSave) > 600 { lastSave = now; save() }
     }
 }
 
