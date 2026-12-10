@@ -162,7 +162,9 @@ struct WorkScenesStrip: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("一键工作场景").font(DS.body(.semibold))
-                Text("联动本应用开关，可随时撤销").font(DS.sub()).foregroundColor(DS.text.secondary)
+                Text(store.lastNote.isEmpty ? "联动本应用开关，可随时撤销" : store.lastNote)
+                    .font(DS.sub()).foregroundColor(store.active != nil ? DS.text.tone(store.active!.tint) : DS.text.secondary)
+                    .lineLimit(1)
                 Spacer()
                 if store.undoSnapshot != nil {
                     Button("撤销切换") { _ = store.undo() }

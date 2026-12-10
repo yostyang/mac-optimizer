@@ -2,6 +2,14 @@
 
 更早的版本说明在 `docs/releases/发布说明-*.md`。
 
+## 2.26.0（58）
+
+改动与提醒页原生分组统一与工作场景状态反馈优化。
+
+- **改动与提醒页原生分组统一**：将 `Records/Changes.swift`（`ChangesPage`）与 `Clean/CleanFooter.swift`（`CleanRecordsCard`）统一升级为 `PageHeader` + `InsetGroup` + `SettingRow` + `StatusPill` 布局，收紧顶部边距并合并充电助手状态徽章，完整保留所有恢复与可访问性标识。
+- **工作场景状态反馈**：`Shell/WorkScenes.swift`（`WorkScenesStrip`）在切换场景后直接展示当前生效的场景摘要与主题色提示，便于确认并随时一键撤销。
+- **零改动特权助手**：全程未改动充电助手源码，升级无需重新授权。
+
 ## 2.25.0（57）
 
 设置页全量原生分组统一与菜单栏工作场景直达。

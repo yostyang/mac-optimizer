@@ -228,17 +228,10 @@ struct ChangesPage: View {
     @State private var restoreSucceeded = false
     var body: some View {
         // 2.14：标题固定，下方局部滚动；清理记录与恢复从清理页挪到这里
-        PageScaffold(spacing: 14, padding: 28) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("改动与提醒").font(DS.title()).contrastTarget("page.title", .largeText)
-                        Text("本 App 做过的改动集中在这里看，能恢复的恢复，不能恢复的会写清楚办法").font(DS.sub()).foregroundColor(DS.text.secondary)
-                    }
-                    Spacer()
-                }
+        PageScaffold(spacing: 14, padding: 20) {
+            PageHeader(title: "改动与提醒", sub: "本 App 做过的改动集中在这里看，能恢复的恢复，不能恢复的会写清楚办法") {
                 if charge.phase == .ready {
-                    Text("充电助手已安装：不会重复索要授权，也不会重复弹安装提示").font(DS.sub()).foregroundColor(DS.text.good).fixedSize(horizontal: false, vertical: true)
+                    StatusPill(title: "充电助手已安装", tint: good)
                 } else {
                     Button("去电池页安装充电助手") { Nav.shared.sel = .battery }.buttonStyle(PillButton(filled: false))
                 }
@@ -246,51 +239,62 @@ struct ChangesPage: View {
         } details: {
             VStack(alignment: .leading, spacing: 14) {
                 CleanRecordsCard(store: clean)
-                Card(title: "主动提醒（只在异常时）", icon: "bell") {
-                    Toggle("开启异常提醒（默认关闭）", isOn: Binding(get: { v19.settings.alertsOn }, set: { v19.setAlertsEnabled($0) })).accessibilityIdentifier("v19.alertsOn")
-                    Text("阈值：CPU 连续 5 次采样都高于 90% 才提醒一次，之后 1 小时内不重复弹；磁盘可用低于 10% 或低于 20 GB 提醒；电池健康从 80% 以上掉到 80% 以下提醒。阈值附近抖动不会反复弹。").font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
-                    if !v19.lastAlertText.isEmpty { Text(v19.lastAlertText).font(DS.sub()).foregroundColor(DS.text.warn) }
-                    HStack {
-                        Text(v19.permissionText).font(DS.sub()).foregroundColor(DS.text.secondary).accessibilityIdentifier("v22.notificationPermission")
+                InsetGroup(title: "主动提醒（只在异常时）", sub: "阈值：CPU 连续 5 次高于 90% 才提醒一次（1 小时不重复）；磁盘低于 10% 或 20 GB 提醒；电池健康跌破 80% 提醒。关闭窗口仍低频监测。") {
+                    SettingRow(symbol: "bell.badge", tint: warn, title: "开启异常提醒（默认关闭）",
+                               sub: v19.lastAlertText.isEmpty ? "阈值附近抖动不会反复弹；清理始终由你预览并确认" : v19.lastAlertText) {
+                        Toggle("", isOn: Binding(get: { v19.settings.alertsOn }, set: { v19.setAlertsEnabled($0) }))
+                            .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                            .accessibilityIdentifier("v19.alertsOn")
+                    }
+                    Hairline().padding(.leading, 38)
+                    SettingRow(symbol: "app.badge", tint: accent, title: "系统通知权限", sub: v19.permissionText) {
                         if v19.permissionStatus == .denied {
-                            Button("打开通知设置") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) }.buttonStyle(PillButton(filled: false))
+                            Button("打开通知设置") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) }
+                                .buttonStyle(PillButton(filled: false))
+                        } else {
+                            StatusPill(title: v19.permissionStatus == .authorized ? "已允许" : "未决定", tint: v19.permissionStatus == .authorized ? good : DS.text.secondary)
                         }
                     }
-                    Text("提醒开启后，关闭窗口仍会监测；磁盘连续 3 次不足才提醒，恢复后才重新判断。清理始终由你预览并确认。").font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("v22.notificationPermission")
                 }
-                Card(title: "改动记录", icon: "list.clipboard") {
-                    if log.records.isEmpty {
-                        StateLine(kind: .empty, text: "还没有本 App 做过的改动记录", detail: "清理到废纸篓、DNS 改动会在这里出现。", id: "changes.state")
-                    } else {
-                        ForEach(Array(log.records.suffix(50).reversed())) { r in
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack {
-                                    Text(r.title).font(DS.sub(.medium)).lineLimit(1)
-                                    Spacer()
-                                    Text(r.kind.rawValue).font(DS.sub()).foregroundColor(DS.text.secondary)
-                                }
-                                Text(r.detail).font(DS.sub()).foregroundColor(DS.text.secondary).lineLimit(2)
-                                HStack(spacing: 8) {
-                                    if r.reversible && r.kind == .dns {
-                                        Button("恢复原 DNS") {
-                                            restoreSucceeded = false; restoreNote = "正在恢复并核对 DNS…"
-                                            log.restore(r, dns: dns) { success, note in restoreSucceeded = success; restoreNote = note }
-                                        }.buttonStyle(PillButton(filled: false)).disabled(dns.busy).accessibilityIdentifier("changes.restore")
-                                    } else {
-                                        Text(ChangesPage.restoreText(r)).font(DS.sub()).foregroundColor(DS.text.secondary)
+                InsetGroup(title: "改动记录", sub: "恢复不了的项不会假装恢复：清理类在上方「清理记录」恢复或从废纸篓放回，退出应用类请重新打开。") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if log.records.isEmpty {
+                            StateLine(kind: .empty, text: "还没有本 App 做过的改动记录", detail: "清理到废纸篓、DNS 改动会在这里出现。", id: "changes.state")
+                        } else {
+                            let recent = Array(log.records.suffix(50).reversed())
+                            ForEach(Array(recent.enumerated()), id: \.element.id) { idx, r in
+                                if idx > 0 { Hairline() }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 8) {
+                                        Text(r.title).font(DS.body(.medium)).lineLimit(1)
+                                        Spacer()
+                                        StatusPill(title: r.kind.rawValue, tint: r.kind == .dns ? accent : DS.text.secondary)
                                     }
-                                    if r.kind == .clean {
-                                        Button("打开废纸篓") { NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/.Trash")) }.buttonStyle(PillButton(filled: false))
+                                    Text(r.detail).font(DS.sub()).foregroundColor(DS.text.secondary).lineLimit(2)
+                                    HStack(spacing: 8) {
+                                        if r.reversible && r.kind == .dns {
+                                            Button("恢复原 DNS") {
+                                                restoreSucceeded = false; restoreNote = "正在恢复并核对 DNS…"
+                                                log.restore(r, dns: dns) { success, note in restoreSucceeded = success; restoreNote = note }
+                                            }.buttonStyle(PillButton(filled: false)).disabled(dns.busy).accessibilityIdentifier("changes.restore")
+                                        } else {
+                                            Text(ChangesPage.restoreText(r)).font(DS.sub()).foregroundColor(DS.text.secondary)
+                                        }
+                                        if r.kind == .clean {
+                                            Button("打开废纸篓") { NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/.Trash")) }.buttonStyle(PillButton(filled: false))
+                                        }
                                     }
                                 }
+                                .padding(.vertical, 2)
                             }
-                            Divider()
+                        }
+                        if !restoreNote.isEmpty {
+                            StateLine(kind: dns.busy ? .loading : (restoreSucceeded ? .done : .failed), text: restoreNote, id: "changes.restore.state")
                         }
                     }
-                    if !restoreNote.isEmpty {
-                        StateLine(kind: dns.busy ? .loading : (restoreSucceeded ? .done : .failed), text: restoreNote, id: "changes.restore.state")
-                    }
-                    Text("恢复不了的项不会假装恢复：清理类在上方「清理记录」恢复或从废纸篓手动放回，退出应用类请重新打开该应用").font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8).padding(.vertical, 6)
                 }
             }
         }.onAppear { v19.refreshPermission() }

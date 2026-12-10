@@ -62,22 +62,24 @@ struct CleanRecordsCard: View {
     var limit = 20
     @State private var showAll = false
     var body: some View {
-        Card(title: "清理记录", icon: "arrow.uturn.backward.circle") {
-            if store.records.isEmpty && uninstall.records.isEmpty {
-                StateLine(kind: .empty, text: "还没有清理记录", detail: "在「清理预览」里移到废纸篓的项会出现在这里，仍在废纸篓里的可以一键恢复。", id: "changes.clean.state")
-            } else {
-                ForEach(Array(store.records.suffix(limit).reversed())) { r in CleanRecordRow(record: r, store: store) }
-                // 2.16 N8：摘要之外的更早记录与卸载记录从「查看全部」进入，返回后回到本页
-                HStack(spacing: 8) {
-                    Text(Self.summary(clean: store.records.count, uninstall: uninstall.records.count, limit: limit)).font(DS.sub()).foregroundColor(DS.text.secondary)
-                    Spacer(minLength: 4)
-                    Button("查看全部") { showAll = true }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("changes.clean.all")
+        InsetGroup(title: "清理记录", sub: "只有还在废纸篓里的项可以恢复；原位置已有同名文件时不覆盖，会改名放回。") {
+            VStack(alignment: .leading, spacing: 8) {
+                if store.records.isEmpty && uninstall.records.isEmpty {
+                    StateLine(kind: .empty, text: "还没有清理记录", detail: "在「清理预览」里移到废纸篓的项会出现在这里，仍在废纸篓里的可以一键恢复。", id: "changes.clean.state")
+                } else {
+                    ForEach(Array(store.records.suffix(limit).reversed())) { r in CleanRecordRow(record: r, store: store) }
+                    // 2.16 N8：摘要之外的更早记录与卸载记录从「查看全部」进入，返回后回到本页
+                    HStack(spacing: 8) {
+                        Text(Self.summary(clean: store.records.count, uninstall: uninstall.records.count, limit: limit)).font(DS.sub()).foregroundColor(DS.text.secondary)
+                        Spacer(minLength: 4)
+                        Button("查看全部") { showAll = true }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("changes.clean.all")
+                    }
+                }
+                if !store.restoreNote.isEmpty {
+                    StateLine(kind: store.restoreNote.hasPrefix("已") ? .done : .failed, text: store.restoreNote, id: "clean.restore.state")
                 }
             }
-            if !store.restoreNote.isEmpty {
-                StateLine(kind: store.restoreNote.hasPrefix("已") ? .done : .failed, text: store.restoreNote, id: "clean.restore.state")
-            }
-            Text("只有还在废纸篓里的项可以恢复；原位置已有同名文件时不覆盖，会改名放回。").font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 8).padding(.vertical, 6)
         }
         .accessibilityElement(children: .contain).accessibilityIdentifier("changes.clean")
         .sheet(isPresented: $showAll) { RecordsHistoryView(clean: store, uninstall: uninstall, close: { showAll = false }) }
