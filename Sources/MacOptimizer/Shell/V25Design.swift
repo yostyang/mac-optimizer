@@ -515,3 +515,51 @@ struct EmptyState: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+
+// MARK: - 2.23 原生分组列表与标准控件行（方案三：macOS 系统设置 × BetterDisplay 风格）
+struct InsetGroup<Content: View>: View {
+    let title: String?
+    let sub: String?
+    @ViewBuilder let content: Content
+    init(title: String? = nil, sub: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title; self.sub = sub; self.content = content()
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(DS.body(.semibold))
+                    if let sub, !sub.isEmpty {
+                        Text(sub).font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }.padding(.horizontal, 2)
+            }
+            VStack(spacing: 1) { content }.padding(6).card()
+        }
+    }
+}
+
+struct SettingRow<Trailing: View>: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let sub: String
+    @ViewBuilder let trailing: Trailing
+    init(symbol: String, tint: Color = accent, title: String, sub: String = "", @ViewBuilder trailing: () -> Trailing) {
+        self.symbol = symbol; self.tint = tint; self.title = title; self.sub = sub; self.trailing = trailing()
+    }
+    var body: some View {
+        HStack(spacing: 10) {
+            IconBadge(symbol: symbol, tint: tint, size: 22)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(DS.body(.medium))
+                if !sub.isEmpty {
+                    Text(sub).font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 10)
+            trailing
+        }
+        .padding(.horizontal, 8).padding(.vertical, 7)
+    }
+}

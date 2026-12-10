@@ -2,6 +2,15 @@
 
 更早的版本说明在 `docs/releases/发布说明-*.md`。
 
+## 2.24.0（56）
+
+界面体验升级：原生设置分组组件、诊断规则可视化编辑、监控健康脉冲条与一键工作场景。
+
+- **原生设置分组与诊断规则编辑器**：在 `Shell/V25Design.swift` 新增 macOS 原生风格 `InsetGroup` / `SettingRow` 组件；在 `Shell/DiagnosticRules.swift` 新增 `DiagnosticRulesStore`，在「设置」页可直接按 0.5 GB 步进调整高内存告警阈值并可视化增删忽略应用名单，支持一键恢复默认。
+- **监控健康脉冲条**：升级 `MonitorVerdict`（`Monitor/MonitorSections.swift`），新增 `ScoreRing` 实时健康分环与行内「立即刷新」按钮，摘要信息与操作一屏直达。
+- **一键工作场景**：新增 `Shell/WorkScenes.swift`（`WorkSceneStore` + `WorkScenesStrip`），在总览页（升级为 `PageScaffold`）与全局命令面板（`⌥Space` / 搜索框）提供「外接带鱼屏办公」「外出离电续航」「会议专注模式」一键切换与一步撤销；仅联动本应用开关（常亮、接显示器模式、充电上限、系统提醒），不启动也不退出第三方应用。
+- **工程与测试**：新增 `V224Tests.swift`（19 项断言），全仓库在 `-strict-concurrency=complete` 下 0 错误 0 告警；未改动充电助手源码，升级无需重新授权。
+
 ## 2.22.0（55）
 
 引入统一应用环境容器并完成全仓库 Swift 6 严格并发零告警迁移。

@@ -452,16 +452,20 @@ struct Overview: View {
     @ObservedObject var mon: Monitor
     var body: some View {
         let s = mon.s
-        PageScroll {
-            VStack(alignment: .leading, spacing: 14) {
+        PageScaffold(padding: 20) {
+            VStack(alignment: .leading, spacing: 12) {
                 PageHeader(title: "概览", sub: "状态自动刷新，详细指标可在实时监控中查看")
                 KPIStrip(items: [
                     MetricStat("CPU · 1 分钟负载", s.uptime > 0 ? String(format: "%.2f · %d 核", s.load.first ?? 0, ProcessInfo.processInfo.activeProcessorCount) : "等待采样"),
                     MetricStat("内存压力", s.memTotalGB > 0 ? Fmt.pressure(s.memPressure).0 + String(format: " · %.1f / %.0f GiB", s.memUsedGB, s.memTotalGB) : "等待采样"),
                     MetricStat("连续运行", s.uptime > 0 ? Fmt.uptime(s.uptime) : "等待采样")
                 ])
+            }
+        } details: {
+            VStack(alignment: .leading, spacing: 14) {
+                WorkScenesStrip()
                 CheckupCard(m: m)
-            }.padding(20)
+            }
         }
         .onAppear { if m.phase == .idle { m.scan() } }   // 打开概览就体检
     }

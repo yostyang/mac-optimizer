@@ -80,9 +80,13 @@ struct MonitorVerdict: View {
     }
     var body: some View {
         let sampled = s.uptime > 0, v = PanelContent.verdict(s.health.score)
-        HStack(spacing: 10) {
-            Image(systemName: sampled ? v.symbol : "hourglass").font(.system(size: 20, weight: .semibold))   // 图标
-                .foregroundColor(sampled ? v.tint : DS.text.secondary).frame(width: 24).accessibilityHidden(true)
+        HStack(spacing: 12) {
+            if sampled {
+                ScoreRing(score: s.health.score, size: 38).accessibilityHidden(true)
+            } else {
+                Image(systemName: "hourglass").font(.system(size: 18, weight: .semibold))   // 图标
+                    .foregroundColor(DS.text.secondary).frame(width: 38).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(sampled ? v.word : "等待采样").font(DS.title()).foregroundColor(sampled ? DS.text.tone(v.tint) : DS.text.secondary).contrastTarget("page.title", .largeText)
@@ -91,7 +95,12 @@ struct MonitorVerdict: View {
                 Text(Self.reason(s)).font(DS.sub()).foregroundColor(DS.text.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
-            if sampled { Text("健康分 \(s.health.score)").font(DS.sub(.medium)).foregroundColor(DS.text.secondary) }
+            if sampled {
+                Text("健康分 \(s.health.score)").font(DS.sub(.medium)).foregroundColor(DS.text.secondary)
+                Button("立即刷新") { Monitor.shared.sampleNow() }
+                    .buttonStyle(PillButton(filled: false))
+                    .accessibilityIdentifier("monitor.refresh")
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading).card()
         .accessibilityElement(children: .contain).accessibilityIdentifier("monitor.verdict")

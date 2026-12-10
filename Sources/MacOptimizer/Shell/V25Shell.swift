@@ -156,6 +156,7 @@ enum CmdIndex {
         }
         out += SplitController.commands(q)
         out += WorkController.shared.commandItems(q)
+        out += WorkSceneStore.shared.commandItems(q)
         if matches(q, "设置 快捷键 全局 热键") {
             out.append(CmdItem(id: "action.settings", kind: .action, title: "设置", subtitle: "全局快捷键、菜单栏与启动",
                                symbol: "gearshape", actions: [CmdAction(title: "打开设置", hint: "↵", run: { open(.settings) })]))
@@ -615,6 +616,8 @@ struct SettingsPage: View {
     @State private var hkTick = 0   // 录制后刷新各槽位的键位文字与失败状态
     @State private var loginError: String?
     @ObservedObject var sidebar = SidebarStore.shared
+    @ObservedObject var rules = DiagnosticRulesStore.shared
+    @State private var newIgnoreApp = ""
 
     var body: some View {
         // 2.17：快捷键行增加后页面加高，按规范改为「摘要不滚动、详情局部滚动」
@@ -670,6 +673,7 @@ struct SettingsPage: View {
                             .toggleStyle(.switch).controlSize(.small).labelsHidden().accessibilityIdentifier("set.dock")
                     }
                 }.padding(6).card()
+                diagnosticRulesEditor
                 sidebarEditor
                 VStack(spacing: 1) {
                     row("关于", "info.circle", "Mac 一键优化 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")", "纯本地运行，不上传任何数据") {
@@ -692,6 +696,54 @@ struct SettingsPage: View {
             }
         }
         .onDisappear { stop() }
+    }
+
+    var diagnosticRulesEditor: some View {
+        InsetGroup(title: "诊断规则（高内存与忽略名单）", sub: "自定义一键体检的高内存提示阈值，或把不想被提示退出的应用加入忽略名单。") {
+            SettingRow(symbol: "memorychip", tint: warn,
+                       title: String(format: "高内存提示阈值：%.1f GB", rules.config.highMemoryThresholdGB),
+                       sub: "超过该值的非浏览器应用将在概览体检中提醒") {
+                HStack(spacing: 6) {
+                    Button("−") { rules.setThreshold(max(1.0, rules.config.highMemoryThresholdGB - 0.5)) }
+                        .buttonStyle(PillButton(filled: false)).accessibilityIdentifier("set.rules.minus")
+                    Text(String(format: "%.1f GB", rules.config.highMemoryThresholdGB))
+                        .font(DS.num(13, .semibold)).frame(width: 54, alignment: .center)
+                    Button("+") { rules.setThreshold(min(16.0, rules.config.highMemoryThresholdGB + 0.5)) }
+                        .buttonStyle(PillButton(filled: false)).accessibilityIdentifier("set.rules.plus")
+                }
+            }
+            Hairline().padding(.leading, 38)
+            SettingRow(symbol: "eye.slash", tint: accent, title: "忽略应用名单",
+                       sub: rules.config.ignoredApps.isEmpty ? "当前未忽略任何应用" : "已忽略 \(rules.config.ignoredApps.count) 个应用，体检与资源排行不提示退出") {
+                HStack(spacing: 6) {
+                    TextField("输入应用名（如 Xcode）", text: $newIgnoreApp)
+                        .textFieldStyle(.roundedBorder).frame(width: 160)
+                        .accessibilityIdentifier("set.rules.ignoreInput")
+                    Button("添加") {
+                        if rules.addIgnored(newIgnoreApp) { newIgnoreApp = "" }
+                    }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("set.rules.add")
+                }
+            }
+            if !rules.config.ignoredApps.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(rules.config.ignoredApps, id: \.self) { name in
+                        HStack(spacing: 4) {
+                            Text(name).font(DS.sub(.medium))
+                            Button("×") { rules.removeIgnored(name) }
+                                .buttonStyle(.plain).font(DS.sub(.semibold)).foregroundColor(DS.text.secondary)
+                                .accessibilityIdentifier("set.rules.remove.\(name)")
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: DS.r.pill, style: .continuous).fill(accent.opacity(0.12)))
+                    }
+                    Spacer(minLength: 0)
+                    Button("恢复默认") { rules.reset() }
+                        .buttonStyle(.plain).font(DS.sub()).foregroundColor(DS.text.secondary)
+                        .accessibilityIdentifier("set.rules.reset")
+                }
+                .padding(.leading, 40).padding(.trailing, 8).padding(.bottom, 6)
+            }
+        }
     }
 
     var sidebarEditor: some View {

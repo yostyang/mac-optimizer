@@ -94,3 +94,50 @@ enum DiagnosticRules {
         }
     }
 }
+
+/// 2.23：诊断规则可视化状态容器，供设置页与 AppEnvironment 使用。
+@MainActor
+final class DiagnosticRulesStore: ObservableObject {
+    static let shared = DiagnosticRulesStore()
+    @Published private(set) var config: DiagnosticConfig
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.config = DiagnosticRules.load(defaults: defaults)
+    }
+
+    func setThreshold(_ gb: Double) {
+        var next = config
+        let clamped = min(16.0, max(0.5, gb))
+        next.highMemoryThresholdGB = (clamped * 2).rounded() / 2
+        commit(next)
+    }
+
+    @discardableResult
+    func addIgnored(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        var next = config
+        if next.ignoredApps.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) { return false }
+        next.ignoredApps.append(trimmed)
+        commit(next)
+        return true
+    }
+
+    func removeIgnored(_ name: String) {
+        var next = config
+        next.ignoredApps.removeAll { $0.caseInsensitiveCompare(name) == .orderedSame }
+        commit(next)
+    }
+
+    func reset() {
+        commit(DiagnosticConfig())
+    }
+
+    private func commit(_ next: DiagnosticConfig) {
+        let clean = DiagnosticRules.sanitized(next)
+        config = clean
+        DiagnosticRules.save(clean, defaults: defaults)
+    }
+}

@@ -82,6 +82,8 @@ final class AppEnvironment: ObservableObject {
     let netInfo: NetInfo
     let cleanStats: CleanStats
     let operations: OperationFeedback
+    let rules: DiagnosticRulesStore
+    let scenes: WorkSceneStore
 
     init(
         monitor: Monitor = .shared,
@@ -112,7 +114,9 @@ final class AppEnvironment: ObservableObject {
         trafficStore: TrafficStore = .shared,
         netInfo: NetInfo = .shared,
         cleanStats: CleanStats = .shared,
-        operations: OperationFeedback = .shared
+        operations: OperationFeedback = .shared,
+        rules: DiagnosticRulesStore = .shared,
+        scenes: WorkSceneStore = .shared
     ) {
         self.monitor = monitor
         self.nav = nav
@@ -143,5 +147,7 @@ final class AppEnvironment: ObservableObject {
         self.netInfo = netInfo
         self.cleanStats = cleanStats
         self.operations = operations
+        self.rules = rules
+        self.scenes = scenes
     }
 }
