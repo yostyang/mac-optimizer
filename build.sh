@@ -2,7 +2,9 @@
 # 编译通用版（Apple 芯片 + Intel）并打包 DMG
 set -e
 # SWIFTFLAGS：可选的额外编译参数（例如在受限沙盒里编译时传 -disable-sandbox）
+# DEV_FAST=1：开发快速编译模式（仅本机架构 + -Onone + 跳过 DMG），发布或完整测速仍走默认通用 -O 编译
 SWIFTFLAGS="${SWIFTFLAGS:-}"
+DEV_FAST="${DEV_FAST:-}"
 cd "$(dirname "$0")"
 # 主程序 = Sources 下全部 .swift，除了助手入口和两个独立小工具；新增文件不用再登记。
 # 2.19 起源码按目录拆开，仍然一次 swiftc 编成同一个模块。发布版再排除 *Tests.swift。
@@ -17,11 +19,17 @@ HCORE=$(find Sources -name 'ChargeCore.swift' -type f | head -1)
 HDNS=$(find Sources -name 'DNSCore.swift' -type f | head -1)
 HHELPER=$(find Sources -name 'ChargeHelper.swift' -type f | head -1)
 HSRC="$HCORE $HDNS $HHELPER"
-# 两个架构并行编译；任一失败即停止
-swiftc $SWIFTFLAGS -O -parse-as-library -swift-version 5 -target arm64-apple-macos13 $SRC -o mo_arm & PA=$!
-swiftc $SWIFTFLAGS -O -parse-as-library -swift-version 5 -target x86_64-apple-macos13 $SRC -o mo_x86 & PX=$!
-wait $PA; wait $PX
-lipo -create mo_arm mo_x86 -output MacOptimizer
+if [ -n "$DEV_FAST" ]; then
+  HOST_ARCH=$(uname -m)
+  swiftc $SWIFTFLAGS -Onone -parse-as-library -swift-version 5 -target "${HOST_ARCH}-apple-macos13" $SRC -o MacOptimizer
+  NODMG=1
+else
+  # 两个架构并行编译；任一失败即停止
+  swiftc $SWIFTFLAGS -O -parse-as-library -swift-version 5 -target arm64-apple-macos13 $SRC -o mo_arm & PA=$!
+  swiftc $SWIFTFLAGS -O -parse-as-library -swift-version 5 -target x86_64-apple-macos13 $SRC -o mo_x86 & PX=$!
+  wait $PA; wait $PX
+  lipo -create mo_arm mo_x86 -output MacOptimizer
+fi
 # 充电助手：自签名（无 Team ID）时，macOS 按助手的 cdhash 记录用户授权（launchd LWCR）。
 # 助手二进制只要变一个字节，升级后就要用户重新允许。所以只有助手源码变化时才重新编译/签名，
 # 否则复用缓存里已签名的同一份文件（cdhash 不变，授权保留）。
@@ -57,7 +65,7 @@ else
 fi
 # 复测可复用同一签名包，但必须核对源码、构建参数与二进制；避免改过代码后误测旧包。
 shasum -a 256 $SRC "$HHELPER" AppIcon.icns Info.plist com.yost.macoptimizer.chargehelper.plist build.sh > build/source.sha256
-printf '%s\n' "$SWIFTFLAGS" > build/swiftflags.txt
+printf '%s dev_fast=%s\n' "$SWIFTFLAGS" "${DEV_FAST:-0}" > build/swiftflags.txt
 shasum -a 256 "$A/Contents/MacOS/MacOptimizer" "$A/Contents/MacOS/MacOptimizerChargeHelper" > build/binaries.sha256
 # NODMG=1：只编译签名、不打包 DMG（测试用，受限沙盒里 hdiutil 不可用）
 if [ -n "${NODMG:-}" ]; then echo "完成：build/Mac一键优化.app（跳过 DMG）"; exit 0; fi
