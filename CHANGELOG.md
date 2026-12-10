@@ -2,6 +2,35 @@
 
 更早的版本说明在 `docs/releases/发布说明-*.md`。
 
+## 2.22.0（55）
+
+引入统一应用环境容器并完成全仓库 Swift 6 严格并发零告警迁移。
+
+- **依赖容器**：新增 `Shell/AppEnvironment.swift`，汇聚 29 个核心状态对象并注入 `RootView`，支持测试按需替换独立实例；补充 `AtomicFlag`、`LockedBox` 与兼容 RunLoop 的 `onMainActor` 原语。
+- **严格并发**：全仓库生产代码与 33 个测试套在 `-strict-concurrency=complete` 下达成 **0 错误 0 告警**（原 634 条告警全部清零）；`build.sh` 与 `Package.swift` 默认开启严格并发检查。未改动充电助手源码与编译参数。
+- **验证**：新增 `V222Tests.swift`，真机 `./test.sh` 全量通过（`selftest` 1,315/0、`uitest` 267/0、`snapshot` 185/0、`contrast` 82/0/0）。
+
+## 2.21.0（54）
+
+模块归位、大文件拆分与构建/Lint 提速（纯结构整理，不改业务逻辑）。
+
+- **大文件拆分与归位**：拆出 `Split/WorkController.swift`、`Network/AppTraffic.swift`、`Network/NetworkQuality.swift`、`Clean/Uninstaller.swift`、`Shell/PageScaffold.swift`、`Monitor/MonitorSections.swift`、`Shell/HotKeyCenter.swift` 与 `Devices/ChargeHelperUpgrade.swift`。
+- **工程提速**：`build.sh` 新增 `DEV_FAST=1` 单架构 `-Onone` 快速编译模式；`statelint.sh` 升级为目录自动发现，新增页面自动纳入检查。
+
+## 2.20.0（53）
+
+诊断规则外部化、死代码清理与根目录整理。
+
+- **规则外部化**：新增 `Shell/DiagnosticRules.swift`（`diagnostic.rules.v1`），统一浏览器、VPN、高内存阈值、虚拟机宿主机与用户自定义忽略名单，移除个人环境硬编码。
+- **清理与归档**：移除已废弃的 `SpeedTester`/`SpeedCard`，将 Keychron 一次性诊断 CLI 隔离至 `#if MO_TESTS`，合并重复的电源断言查询，并将根目录 16 份 `发布说明-*.md` 归档至 `docs/releases/`。
+
+## 2.19.5（52）
+
+性能止血与并发/进程加固。
+
+- **叠放图标条低占用**：`ZoneTabWatch` 改为仅在存在叠放分区时启用全局 `CGEvent` 鼠标钩子，无叠放区时休眠；`WorkController.notePointer` 缓存分区与 Dock 偏好；`ZoneAppIcon` 增加缓存，`ZoneTabOverlay` 复用 `NSHostingView`。
+- **并发与进程加固**：消除 `DisplayManager` 与 `EnergyTracker` 中残留的 `DispatchQueue.main.sync`；`RealBTSource.classic()` 统一走 `ProcessRunner`；`SpeedTest24` 改用 `readabilityHandler` 持续排空输出且取消时回到 `.idle`。
+
 ## 2.19.4
 
 点左侧图标时，除了把那一扇窗口提到前面，还会激活它所在的、已经打开的应用。营销版本为 2.19.4，构建号仍是 50。
