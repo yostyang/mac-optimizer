@@ -29,6 +29,7 @@ final class MockHelperWorld: HelperProbe, HelperControl {
     }
 }
 
+@MainActor
 enum V292 {
     typealias T = MOTests
 

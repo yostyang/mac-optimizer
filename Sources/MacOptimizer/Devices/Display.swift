@@ -113,7 +113,7 @@ final class AVServiceDDC: DDCChannel {
     typealias Create = @convention(c) (CFAllocator?, io_service_t) -> Unmanaged<CFTypeRef>?
     typealias CopyEDID = @convention(c) (CFTypeRef, UnsafeMutablePointer<Unmanaged<CFData>?>) -> IOReturn
     typealias RW = @convention(c) (CFTypeRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn
-    private static let h = dlopen(nil, RTLD_NOW)
+    private nonisolated(unsafe) static let h = dlopen(nil, RTLD_NOW)
     private static let createF = dlsym(h, "IOAVServiceCreateWithService").map { unsafeBitCast($0, to: Create.self) }
     private static let copyEDID = dlsym(h, "IOAVServiceCopyEDID").map { unsafeBitCast($0, to: CopyEDID.self) }
     private static let readF = dlsym(h, "IOAVServiceReadI2C").map { unsafeBitCast($0, to: RW.self) }
@@ -315,6 +315,7 @@ struct UsageStore: Codable, Equatable {
             return (i == 0 ? "今天" : "周" + wd, days[k] ?? 0) }
     }
 }
+@MainActor
 final class ScreenTime: ObservableObject {
     static let shared = ScreenTime()
     @Published private(set) var store = UsageStore()
@@ -330,13 +331,14 @@ final class ScreenTime: ObservableObject {
         let ws = NSWorkspace.shared.notificationCenter
         let off: [Notification.Name] = [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification]
         let on: [Notification.Name] = [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification]
-        for n in off { obs.append(ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.pause() }) }
-        for n in on { obs.append(ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.resume() }) }
+        for n in off { obs.append(ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in Task { @MainActor [weak self] in self?.pause() } }) }
+        for n in on { obs.append(ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in Task { @MainActor [weak self] in self?.resume() } }) }
         for n in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
-            obs.append(DistributedNotificationCenter.default().addObserver(forName: .init(n), object: nil, queue: .main) { [weak self] _ in n.hasSuffix("Locked") ? self?.pause() : self?.resume() })
+            let isLock = n.hasSuffix("Locked")
+            obs.append(DistributedNotificationCenter.default().addObserver(forName: .init(n), object: nil, queue: .main) { [weak self] _ in Task { @MainActor [weak self] in isLock ? self?.pause() : self?.resume() } })
         }
         // 每 10 分钟落盘一次（防止异常退出丢数据），容差大，几乎不唤醒 CPU
-        let t = Timer(timeInterval: 600, repeats: true) { [weak self] _ in self?.checkpoint() }; t.tolerance = 120
+        let t = Timer(timeInterval: 600, repeats: true) { [weak self] _ in Task { @MainActor [weak self] in self?.checkpoint() } }; t.tolerance = 120
         RunLoop.main.add(t, forMode: .common); flushTimer = t
     }
     func stop() { checkpoint(); obs.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0); DistributedNotificationCenter.default().removeObserver($0) }; obs = []; flushTimer?.invalidate() }
@@ -357,6 +359,7 @@ final class ScreenTime: ObservableObject {
 }
 
 // MARK: - 管理器
+@MainActor
 final class DisplayManager: ObservableObject {
     static var shared = DisplayManager()
     @Published var displays: [DisplayInfo] = []
@@ -397,24 +400,15 @@ final class DisplayManager: ObservableObject {
     private let ddcQueue = DispatchQueue(label: "display.ddc.operations", qos: .userInitiated)
     private let profileQueue = DispatchQueue(label: "display.profiles", qos: .utility)
     /// 2.19.5：供后台队列无阻塞核对 epoch / 连接状态 / DDC 令牌，避免 DispatchQueue.main.sync 死锁风险。
-    private let stateLock = NSLock()
-    private var syncedEpoch = UUID()
-    private var syncedDisplays: [CGDirectDisplayID: String] = [:]
-    private var syncedDDCTokens: [DDCOperationKey: UUID] = [:]
+    private let workerState = LockedBox<(epoch: UUID, displays: [CGDirectDisplayID: String], ddcTokens: [DDCOperationKey: UUID])>((UUID(), [:], [:]))
     private func syncWorkerState() {
-        stateLock.lock()
-        syncedEpoch = epoch
-        syncedDisplays = Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0.key) })
-        syncedDDCTokens = ddcTokens
-        stateLock.unlock()
+        workerState.value = (epoch, Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0.key) }), ddcTokens)
     }
-    private func isDisplayValid(revision: UUID, id: CGDirectDisplayID, key: String) -> Bool {
-        stateLock.lock(); defer { stateLock.unlock() }
-        return syncedEpoch == revision && syncedDisplays[id] == key
+    nonisolated private static func isDisplayValid(_ box: LockedBox<(epoch: UUID, displays: [CGDirectDisplayID: String], ddcTokens: [DDCOperationKey: UUID])>, revision: UUID, id: CGDirectDisplayID, key: String) -> Bool {
+        box.withLock { $0.epoch == revision && $0.displays[id] == key }
     }
-    private func isDDCValid(revision: UUID, key: DDCOperationKey, token: UUID) -> Bool {
-        stateLock.lock(); defer { stateLock.unlock() }
-        return syncedEpoch == revision && syncedDDCTokens[key] == token
+    nonisolated private static func isDDCValid(_ box: LockedBox<(epoch: UUID, displays: [CGDirectDisplayID: String], ddcTokens: [DDCOperationKey: UUID])>, revision: UUID, key: DDCOperationKey, token: UUID) -> Bool {
+        box.withLock { $0.epoch == revision && $0.ddcTokens[key] == token }
     }
     private var revertWork: DispatchWorkItem?
     private var schedTimer: Timer?
@@ -470,7 +464,7 @@ final class DisplayManager: ObservableObject {
             reconfigRegistered = true
             CGDisplayRegisterReconfigurationCallback({ _, flags, _ in
                 guard !flags.contains(.beginConfigurationFlag) else { return }
-                DispatchQueue.main.async {
+                onMainActor {
                     DisplayManager.shared.refresh()
                     DisplayManager.shared.applyAllGamma()
                     DisplayManager.shared.scheduleAuto()
@@ -479,18 +473,19 @@ final class DisplayManager: ObservableObject {
         }
     }
     func refreshProfiles() {
-        let snapshot = displays, system = profileSystem, revision = epoch
+        let snapshot = displays, systemBox = LockedBox(profileSystem), revision = epoch
         profilesLoading = true
         profileQueue.async {
+            let system = systemBox.value
             let states = Dictionary(uniqueKeysWithValues: snapshot.map { ($0.id, system.read($0.id)) })
-            DispatchQueue.main.async { guard self.epoch == revision else { return }; self.profileStates = states; self.profilesLoading = false }
+            onMainActor { guard self.epoch == revision else { return }; self.profileStates = states; self.profilesLoading = false }
         }
     }
     func setProfile(_ id: CGDirectDisplayID, url: URL?, restoring: Bool = false) {
         guard let display = displays.first(where: { $0.id == id }), !profileBusy.contains(id),
               let old = profileStates[id], old.current != nil else { return }
         if let url, !restoring && !old.choices.contains(where: { DisplayProfile.sameURL($0.url, url) }) { return }
-        let revision = epoch, system = profileSystem, token = UUID()
+        let revision = epoch, systemBox = LockedBox(profileSystem), token = UUID()
         let expected = url ?? (restoring ? originalProfiles[display.key]?.current : old.factoryDefault)
         profileTokens[id] = token
         if originalProfiles[display.key] == nil { originalProfiles[display.key] = old }
@@ -501,16 +496,19 @@ final class DisplayManager: ObservableObject {
             return
         }
         syncWorkerState()
+        let stateBox = workerState
         profileQueue.async {
-            guard self.isDisplayValid(revision: revision, id: id, key: display.key) else { return }
+            guard Self.isDisplayValid(stateBox, revision: revision, id: id, key: display.key) else { return }
+            let system = systemBox.value
             let ok = system.apply(id, url: url)
             var actual = system.read(id)
             for _ in 0..<8 where ok && !DisplayProfile.sameURL(actual.current, expected) { usleep(100_000); actual = system.read(id) }
-            let verified = ok && DisplayProfile.sameURL(actual.current, expected)
-            DispatchQueue.main.async {
+            let finalActual = actual
+            let verified = ok && DisplayProfile.sameURL(finalActual.current, expected)
+            onMainActor {
                 guard self.epoch == revision, self.profileTokens[id] == token else { return }
                 self.profileTokens.removeValue(forKey: id)
-                self.profileStates[id] = actual; self.profileBusy.remove(id)
+                self.profileStates[id] = finalActual; self.profileBusy.remove(id)
                 self.profileNotes[id] = verified ? "已核对色彩描述文件" : "未确认切换成功，请刷新或恢复原描述文件"
                 self.applyGamma(id)
                 if verified && restoring { self.originalProfiles.removeValue(forKey: display.key) }
@@ -521,13 +519,15 @@ final class DisplayManager: ObservableObject {
         guard let display = displays.first(where: { $0.id == id }), let old = originalProfiles[display.key] else { return }
         setProfile(id, url: DisplayProfile.sameURL(old.current, old.factoryDefault) ? nil : old.current, restoring: true)
     }
-    func probeDDC(done: (() -> Void)? = nil) {
+    func probeDDC(done: (@MainActor @Sendable () -> Void)? = nil) {
         guard !probing else { done?(); return }
         let pairs = displays.filter { !$0.builtin }.compactMap { display -> (DisplayInfo, DDCChannel)? in channels(display).map { (display, $0) } }
+        let pairsBox = LockedBox(pairs)
+        let probedDisplays = pairs.map(\.0)
         let revision = epoch, token = UUID(); probeToken = token; probing = true
         ddcQueue.async {
             var result: [CGDirectDisplayID: DDCState] = [:]
-            for (display, channel) in pairs {
+            for (display, channel) in pairsBox.value {
                 var state = DDCState(); state.caps = DDCCaps.parse(channel.capabilities())
                 for code in [VCP.brightness, .contrast, .volume, .input, .colorPreset, .displayMode] {
                     guard state.caps.vcps.isEmpty || state.caps.vcps.contains(code.rawValue) else { continue }
@@ -539,14 +539,15 @@ final class DisplayManager: ObservableObject {
                 state.available = state.brightness != nil || state.contrast != nil || state.volume != nil || state.colorPreset != nil || state.displayMode != nil
                 result[display.id] = state
             }
-            DispatchQueue.main.async {
+            let finalResult = result
+            onMainActor {
                 guard self.epoch == revision, self.probeToken == token else { done?(); return }
-                for display in pairs.map({ $0.0 }) {
-                    guard let caps = result[display.id]?.caps else { continue }
+                for display in probedDisplays {
+                    guard let caps = finalResult[display.id]?.caps else { continue }
                     if let old = self.knownCaps[display.key], old != caps { self.incompatibleDDC.removeValue(forKey: display.key) }
                     self.knownCaps[display.key] = caps
                 }
-                self.ddc = result; self.probing = false; done?()
+                self.ddc = finalResult; self.probing = false; done?()
             }
         }
     }
@@ -562,29 +563,33 @@ final class DisplayManager: ObservableObject {
         ddcWork[key]?.cancel(); ddcTokens[key] = token; ddcPending[key] = value; ddcNotes[id] = "正在应用并核对…"
         lastDDCAttempt[id] = (code, value)
         syncWorkerState()
+        let stateBox = workerState
+        let channelBox = LockedBox(channel)
         let work = DispatchWorkItem {
-            guard self.isDDCValid(revision: revision, key: key, token: token) else { return }
-            let old = channel.read(code.rawValue)?.value
-            guard self.isDDCValid(revision: revision, key: key, token: token) else { return }
-            let sent = channel.write(code.rawValue, value)
+            guard Self.isDDCValid(stateBox, revision: revision, key: key, token: token) else { return }
+            let ch = channelBox.value
+            let old = ch.read(code.rawValue)?.value
+            guard Self.isDDCValid(stateBox, revision: revision, key: key, token: token) else { return }
+            let sent = ch.write(code.rawValue, value)
             var actual: Int?
             if sent {
-                for _ in 0..<5 { usleep(120_000); actual = channel.read(code.rawValue)?.value; if actual == value { break } }
-            } else { actual = channel.read(code.rawValue)?.value }
-            DispatchQueue.main.async {
+                for _ in 0..<5 { usleep(120_000); actual = ch.read(code.rawValue)?.value; if actual == value { break } }
+            } else { actual = ch.read(code.rawValue)?.value }
+            let finalActual = actual
+            onMainActor {
                 guard self.epoch == revision else { return }
                 guard self.ddcTokens[key] == token else { return }
                 if let old, self.originalDDC[display.key]?[code.rawValue] == nil { self.originalDDC[display.key, default: [:]][code.rawValue] = old }
                 self.ddcPending.removeValue(forKey: key); self.ddcTokens.removeValue(forKey: key); self.ddcWork.removeValue(forKey: key)
                 self.syncWorkerState()
-                self.ddc[id]?.set(code, actual)
-                if sent && actual == value {
+                self.ddc[id]?.set(code, finalActual)
+                if sent && finalActual == value {
                     self.incompatibleDDC[display.key]?.remove(Self.compatibilityKey(code, value))
                     self.ddcNotes[id] = "已核对显示器读数"
                 }
                 else if sent && code == .input { self.ddcNotes[id] = "已发送输入切换，无法回读确认；请在显示器上核对" }
                 else {
-                    if sent, let actual, actual != value, [.colorPreset, .displayMode].contains(code) {
+                    if sent, let finalActual, finalActual != value, [.colorPreset, .displayMode].contains(code) {
                         self.incompatibleDDC[display.key, default: []].insert(Self.compatibilityKey(code, value))
                     }
                     self.ddcNotes[id] = "未确认修改成功，已显示可读取的实际值；可重试或恢复"
@@ -658,7 +663,7 @@ final class DisplayManager: ObservableObject {
             next = min(next ?? delay, delay)
         }
         guard !offline, let next else { return }
-        let timer = Timer(timeInterval: next + 1, repeats: false) { [weak self] _ in self?.scheduleAuto() }
+        let timer = Timer(timeInterval: next + 1, repeats: false) { [weak self] _ in Task { @MainActor [weak self] in self?.scheduleAuto() } }
         timer.tolerance = 30; RunLoop.main.add(timer, forMode: .common); schedTimer = timer
     }
     func startIfNeeded() { refresh(); applyAllGamma(); scheduleAuto() }

@@ -136,6 +136,7 @@ final class RealNetProbe: NetProbe {
     func vpnApps() -> [String] { NSWorkspace.shared.runningApplications.compactMap { $0.localizedName }.filter { DiagnosticRules.isVPN($0) } }
 }
 
+@MainActor
 final class NetDiag: ObservableObject {
     static var shared = NetDiag()
     @Published var targets: [PingTarget] = []
@@ -151,19 +152,29 @@ final class NetDiag: ObservableObject {
     @Published var running = false
     @Published var lastRun: Date?
     var probe: NetProbe = RealNetProbe()
-    static let sites: [(String, String)] = [("阿里 DNS", "223.5.5.5"), ("百度", "www.baidu.com"), ("淘宝", "www.taobao.com"), ("Apple", "www.apple.com"), ("GitHub", "github.com")]
-    static let resolveHosts = ["www.baidu.com", "www.qq.com", "www.apple.com", "github.com"]
+    nonisolated static let sites: [(String, String)] = [("阿里 DNS", "223.5.5.5"), ("百度", "www.baidu.com"), ("淘宝", "www.taobao.com"), ("Apple", "www.apple.com"), ("GitHub", "github.com")]
+    nonisolated static let resolveHosts = ["www.baidu.com", "www.qq.com", "www.apple.com", "github.com"]
     /// 只在用户点「开始诊断」时运行，不常驻
-    func run(done: (() -> Void)? = nil) {
+    func run(done: (@MainActor @Sendable () -> Void)? = nil) {
         guard !running else { return }
         running = true
-        let p = probe
+        let probeBox = LockedBox(probe)
         DispatchQueue.global(qos: .userInitiated).async {
-            var ts: [PingTarget] = []
-            if let g = p.gateway() { ts.append(PingTarget(name: "路由器（网关）", host: g)) }
-            ts += Self.sites.map { PingTarget(name: $0.0, host: $0.1) }
-            let lock = NSLock(); let grp = DispatchGroup()
-            for i in ts.indices { grp.enter(); DispatchQueue.global().async { let r = p.ping(ts[i].host); lock.lock(); ts[i].result = r; lock.unlock(); grp.leave() } }
+            let p = probeBox.value
+            var initial: [PingTarget] = []
+            if let g = p.gateway() { initial.append(PingTarget(name: "路由器（网关）", host: g)) }
+            initial += Self.sites.map { PingTarget(name: $0.0, host: $0.1) }
+            let tsBox = LockedBox(initial)
+            let grp = DispatchGroup()
+            for i in initial.indices {
+                let host = initial[i].host
+                grp.enter()
+                DispatchQueue.global().async {
+                    let r = probeBox.value.ping(host)
+                    tsBox.withLock { $0[i].result = r }
+                    grp.leave()
+                }
+            }
             var rs: [ResolveResult] = []
             let nx = "mo-\(UUID().uuidString.prefix(8).lowercased())-check.com"
             for h in Self.resolveHosts + [nx] {
@@ -172,15 +183,18 @@ final class NetDiag: ObservableObject {
             }
             let eff = p.effectiveDNS(), svc = p.serviceDNS(), v = p.vpnApps(), tun = p.tunActive()
             grp.wait()
+            let doneTargets = tsBox.value
+            let doneResolves = rs
             // 只有 ping 丢包时才做 TCP 佐证：平时不跑，不增加诊断耗时和流量。
-            let lossHigh = ts.contains { ($0.result?.loss ?? 0) >= 20 }
-            var tcp: Bool? = nil
+            let lossHigh = doneTargets.contains { ($0.result?.loss ?? 0) >= 20 }
+            var tcpVal: Bool? = nil
             if lossHigh {
                 let results = ["www.baidu.com", "www.apple.com", "github.com"].map { p.tcp($0) }
-                if results.contains(true) { tcp = true } else if results.contains(false) { tcp = false }
+                if results.contains(true) { tcpVal = true } else if results.contains(false) { tcpVal = false }
             }
-            DispatchQueue.main.async {
-                self.targets = ts; self.resolves = rs; self.effective = eff; self.services = svc; self.vpns = v; self.tun = tun; self.tcpOK = tcp
+            let doneTCP = tcpVal
+            onMainActor {
+                self.targets = doneTargets; self.resolves = doneResolves; self.effective = eff; self.services = svc; self.vpns = v; self.tun = tun; self.tcpOK = doneTCP
                 self.running = false; self.lastRun = Date(); done?()
             }
         }
@@ -206,6 +220,7 @@ final class NetDiag: ObservableObject {
 }
 
 /// DNS 修复：经特权助手（与充电控制同一个助手、同样的签名校验），没有任何可传入的参数
+@MainActor
 final class DNSClient: ObservableObject {
     static var shared = DNSClient()
     @Published var status: DNSStatus?
@@ -216,22 +231,27 @@ final class DNSClient: ObservableObject {
     /// 测试注入：直接调用服务对象（模拟助手）
     var direct: ChargeHelperProtocol?
     private var revision = 0
-    private func withProxy(_ f: @escaping (ChargeHelperProtocol) -> Void, onError: @escaping (String) -> Void) {
+    private func withProxy(_ f: @escaping @MainActor (ChargeHelperProtocol) -> Void, onError: @escaping @MainActor @Sendable (String) -> Void) {
         if let d = direct { f(d); return }
         guard !offline else { onError("助手未连接"); return }
         let c = NSXPCConnection(machServiceName: ChargeConst.label, options: .privileged)
         c.remoteObjectInterface = NSXPCInterface(with: ChargeHelperProtocol.self)
         if #available(macOS 13.0, *) { c.setCodeSigningRequirement("identifier \"\(ChargeConst.label)\" and certificate leaf = H\"\(ChargeConst.certLeaf)\"") }
         c.resume()
-        guard let p = c.remoteObjectProxyWithErrorHandler({ e in DispatchQueue.main.async { onError(e.localizedDescription) }; c.invalidate() }) as? ChargeHelperProtocol else { onError("无法创建助手连接"); c.invalidate(); return }
+        let connBox = LockedBox(c)
+        guard let p = c.remoteObjectProxyWithErrorHandler({ e in
+            let msg = e.localizedDescription
+            connBox.value.invalidate()
+            onMainActor { onError(msg) }
+        }) as? ChargeHelperProtocol else { onError("无法创建助手连接"); c.invalidate(); return }
         f(p)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { c.invalidate() }
+        onMainActor(after: 30) { connBox.value.invalidate() }
     }
     func refresh() {
         guard !busy, direct != nil || (!offline && helperReady()) else { return }
         revision += 1; let requestRevision = revision
         withProxy({ proxy in proxy.dnsStatus { data in
-            DispatchQueue.main.async {
+            onMainActor {
                 guard requestRevision == self.revision, !self.busy else { return }
                 self.status = try? JSONDecoder().decode(DNSStatus.self, from: data)
             }
@@ -243,14 +263,14 @@ final class DNSClient: ObservableObject {
 
     var requestTimeout: TimeInterval = 15
     private var actionID: UUID?
-    private func act(restoring: Bool, completion: ((Bool, String) -> Void)?) {
+    private func act(restoring: Bool, completion: (@MainActor @Sendable (Bool, String) -> Void)?) {
         guard !busy else { completion?(false, "已有 DNS 操作正在进行，请等待核对结果"); return }
         guard direct != nil || (!offline && helperReady()) else {
             note = "助手尚未连接，请先到电池页检查授权"; completion?(false, note); return
         }
         revision += 1
         let id = UUID(); actionID = id; busy = true; note = "正在执行并核对 DNS…"
-        func finish(_ success: Bool, _ message: String) {
+        let finish: @MainActor @Sendable (Bool, String) -> Void = { success, message in
             guard self.actionID == id else { return }
             self.actionID = nil; self.busy = false; self.note = message
             if success {
@@ -260,17 +280,18 @@ final class DNSClient: ObservableObject {
             }
             completion?(success, message)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + requestTimeout) {
+        onMainActor(after: requestTimeout) {
             finish(false, "未在时限内确认 DNS 结果，请刷新状态后再试")
         }
         withProxy({ proxy in
-            func perform(backup: [DNSServiceState]?) {
+            let proxyBox = LockedBox(proxy)
+            let perform: @MainActor @Sendable ([DNSServiceState]?) -> Void = { backup in
                 let reply: (Bool, String) -> Void = { success, error in
-                    DispatchQueue.main.async {
+                    onMainActor {
                         guard self.actionID == id else { return }
                         guard success else { finish(false, error.isEmpty ? "DNS 操作失败，原记录已保留" : error); return }
-                        proxy.dnsStatus { data in
-                            DispatchQueue.main.async {
+                        proxyBox.value.dnsStatus { data in
+                            onMainActor {
                                 guard self.actionID == id else { return }
                                 guard let current = try? JSONDecoder().decode(DNSStatus.self, from: data), current.lastError.isEmpty else {
                                     finish(false, "操作已发起，但无法读取 DNS 结果，请刷新后核对"); return
@@ -289,11 +310,11 @@ final class DNSClient: ObservableObject {
                         }
                     }
                 }
-                if restoring { proxy.restoreDNS(reply) } else { proxy.setAliDNS(reply) }
+                if restoring { proxyBox.value.restoreDNS(reply) } else { proxyBox.value.setAliDNS(reply) }
             }
             if restoring {
                 proxy.dnsStatus { data in
-                    let useStatus = {
+                    let apply: @MainActor @Sendable () -> Void = {
                         guard self.actionID == id else { return }
                         guard let current = try? JSONDecoder().decode(DNSStatus.self, from: data) else {
                             finish(false, "无法读取最新 DNS 状态，未执行恢复"); return
@@ -302,14 +323,14 @@ final class DNSClient: ObservableObject {
                         guard let backup = current.backup, !backup.isEmpty else {
                             finish(false, "没有 DNS 备份，无法恢复"); return
                         }
-                        perform(backup: backup)
+                        perform(backup)
                     }
-                    if Thread.isMainThread { useStatus() } else { DispatchQueue.main.async(execute: useStatus) }
+                    if Thread.isMainThread { MainActor.assumeIsolated(apply) } else { onMainActor(apply) }
                 }
-            } else { perform(backup: nil) }
+            } else { perform(nil) }
         }, onError: { finish(false, "无法连接助手：" + $0) })
     }
-    func setAli(completion: ((Bool, String) -> Void)? = nil) { act(restoring: false, completion: completion) }
-    func restore(completion: ((Bool, String) -> Void)? = nil) { act(restoring: true, completion: completion) }
+    func setAli(completion: (@MainActor @Sendable (Bool, String) -> Void)? = nil) { act(restoring: false, completion: completion) }
+    func restore(completion: (@MainActor @Sendable (Bool, String) -> Void)? = nil) { act(restoring: true, completion: completion) }
     var isAli: Bool { guard let s = status, s.lastError.isEmpty, !s.services.isEmpty else { return false }; return s.services.allSatisfy { $0.servers == DNSConst.ali } }
 }

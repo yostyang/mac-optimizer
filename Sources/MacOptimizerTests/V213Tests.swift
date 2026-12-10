@@ -2,6 +2,7 @@
 import SwiftUI
 import AppKit
 
+@MainActor
 enum V213 {
     typealias T = MOTests
 

@@ -25,6 +25,7 @@ struct ContrastCaseResult: Codable, Equatable {
     var targets: [ContrastTargetResult]
 }
 
+@MainActor
 enum ContrastCheck {
     /// 本轮必测用例（发布门槛）与自检探针（故意缺目标，验证会记为未验收；不计入门槛）
     static var cases: [ContrastCaseResult] = []

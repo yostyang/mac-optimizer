@@ -147,6 +147,7 @@ struct SystemTrioSource: TrioSource {
     func setMicMuted(_ m: Bool) -> Bool { Mic.setMuted(m) }
 }
 
+@MainActor
 final class TrioModel: NSObject, ObservableObject, CLLocationManagerDelegate {
     static let shared = TrioModel()
     @Published var config = TrioConfig.load() { didSet { if persist { config.save() }; refresh() } }
@@ -230,7 +231,7 @@ final class TrioModel: NSObject, ObservableObject, CLLocationManagerDelegate {
         if m.authorizationStatus == .notDetermined { m.requestWhenInUseAuthorization() }
         else if !locationAllowed, let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") { NSWorkspace.shared.open(u) }
     }
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { refresh() }
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { onMainActor { self.refresh() } }
 }
 
 // MARK: - 图标布局（纯计算）与绘制

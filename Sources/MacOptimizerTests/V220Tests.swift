@@ -1,6 +1,7 @@
 // 2.20.0：诊断规则外部化、去硬编码与死代码清理自检。
 import Foundation
 
+@MainActor
 enum V220Tests {
     static func tests() {
         typealias T = MOTests

@@ -151,6 +151,7 @@ struct AXDragSource: DragWindowSource {
 }
 
 /// 分区高亮浮层：不接收鼠标、不抢焦点
+@MainActor
 final class DragOverlay {
     private var panel: NSPanel?
     private var shown: ([CGRect], Int?) = ([], nil)
@@ -187,6 +188,7 @@ final class DragOverlay {
     func hide() { shown = ([], nil); panel?.orderOut(nil) }
 }
 
+@MainActor
 final class DragZones {
     static let shared = DragZones()
     static let prefKey = "split.dragZones"

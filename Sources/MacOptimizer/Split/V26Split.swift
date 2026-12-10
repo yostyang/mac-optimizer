@@ -95,14 +95,20 @@ struct SystemScreens: SplitScreens {
 // MARK: - 窗口（可注入，测试用假实现）
 struct SplitTarget: Equatable { let pid: pid_t; let name: String }
 /// 记录最近一次激活的“非本 App”应用（只观察通知，不轮询）
-protocol SplitAppTracker { var lastExternal: SplitTarget? { get }; func reactivate(_ t: SplitTarget) }
+@MainActor protocol SplitAppTracker { var lastExternal: SplitTarget? { get }; func reactivate(_ t: SplitTarget) }
+@MainActor
 final class SystemAppTracker: SplitAppTracker {
     private(set) var lastExternal: SplitTarget?
     private var obs: NSObjectProtocol?
     init() {
         if let a = NSWorkspace.shared.frontmostApplication { note(a) }
         obs = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
-            if let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.note(a) }
+            guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let pid = app.processIdentifier, policy = app.activationPolicy, name = app.localizedName ?? "前台应用"
+            Task { @MainActor [weak self] in
+                guard pid != getpid(), policy == .regular else { return }
+                self?.lastExternal = SplitTarget(pid: pid, name: name)
+            }
         }
     }
     private func note(_ a: NSRunningApplication) {
@@ -177,7 +183,7 @@ struct SplitPrefs {
             if c.removeValue(forKey: uuid) != nil { d.set(c, forKey: k) }
         }
         removeV2(uuid)
-        ZoneTabWatch.shared.schedule()
+        onMainActor { ZoneTabWatch.shared.schedule() }
     }
     // 自定义比例：每块屏幕 2–4 栏，与固定模板二选一。
     // 2.14 起存百分比（split.customPct）；2.10–2.13 的 1–9 权重（split.custom）读取时换算，旧键不删，便于回退旧版。
@@ -200,7 +206,7 @@ struct SplitPrefs {
         var c = (d.dictionary(forKey: customKey) as? [String: [Int]]) ?? [:]
         c[uuid] = p; d.set(c, forKey: customKey)
         writeV2(SplitLayoutV2(displayID: uuid, columnPercents: p, rowPercentsByColumn: p.indices.map { old.indices.contains($0) ? old[$0] : [] }))
-        ZoneTabWatch.shared.schedule()
+        onMainActor { ZoneTabWatch.shared.schedule() }
     }
     /// 这块屏幕当前生效的各栏权重（固定模板或自定义）；未启用返回 nil
     func weights(_ uuid: String) -> [CGFloat]? { template(uuid)?.weights ?? custom(uuid)?.map { CGFloat($0) } }
@@ -231,7 +237,7 @@ struct SplitPrefs {
             ? r.indices.map { i in r[i] == 2 ? (old.indices.contains(i) && old[i].count == 2 ? old[i] : [50, 50]) : [] }
             : Array(repeating: [], count: cols.count)
         writeV2(SplitLayoutV2(displayID: uuid, columnPercents: cols, rowPercentsByColumn: rp))
-        ZoneTabWatch.shared.schedule()
+        onMainActor { ZoneTabWatch.shared.schedule() }
     }
     /// 设置某一栏的上下比例（nil = 不拆分）。比例不合法时不保存并返回 false
     @discardableResult func setRowPercents(_ value: [Int]?, column i: Int, for uuid: String) -> Bool {
@@ -243,7 +249,7 @@ struct SplitPrefs {
         // 旧版只能表达「平分 / 不分」：旧键只写 1 / 2，不写新比例
         var m = (d.dictionary(forKey: rowsKey) as? [String: [Int]]) ?? [:]
         m[uuid] = rp.map { $0.count == 2 ? 2 : 1 }; d.set(m, forKey: rowsKey)
-        ZoneTabWatch.shared.schedule()
+        onMainActor { ZoneTabWatch.shared.schedule() }
         return rowPercents(uuid) == rp
     }
     /// D5：「恢复默认比例」只作用于这块屏幕：两栏 50 / 50、不上下拆分，仍保持自定义布局启用；间距与其他屏幕不动，不移动窗口
@@ -286,7 +292,7 @@ struct SplitPrefs {
     }
     func setGap(_ v: Int) {
         d.set(min(max(v, Self.gapRange.lowerBound), Self.gapRange.upperBound), forKey: gapKey)
-        ZoneTabWatch.shared.schedule()
+        onMainActor { ZoneTabWatch.shared.schedule() }
     }
     /// 这块屏幕的全部区（AppKit 坐标），唯一入口：模板或自定义比例 + 上下平分 + 间距
     func zones(_ uuid: String, in visible: CGRect) -> [CGRect]? {
@@ -302,6 +308,7 @@ struct SplitPrefs {
 }
 
 // MARK: - 控制器
+@MainActor
 final class SplitController: ObservableObject {
     static let shared = SplitController()
     var screens: SplitScreens = SystemScreens() { didSet { objectWillChange.send() } }
@@ -425,6 +432,7 @@ final class SplitController: ObservableObject {
 }
 
 // MARK: - 结果提示：主窗口可见用 Toast，否则用不抢焦点的浮层
+@MainActor
 enum SplitHUD {
     static var panel: NSPanel?
     static var sink: ((String) -> Void)?   // 测试用

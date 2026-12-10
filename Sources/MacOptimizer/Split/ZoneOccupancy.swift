@@ -98,6 +98,7 @@ enum ZoneOccupancy {
 }
 
 /// 窗口变化时合并成一次列表读取。拖动过程中会连续收到通知，安静下来再读，不做周期轮询。
+@MainActor
 final class ZoneTabWatch {
     static let shared = ZoneTabWatch()
     static let quiet: TimeInterval = 0.45
@@ -134,15 +135,17 @@ final class ZoneTabWatch {
         for name in names {
             let relaunch = name == NSWorkspace.didLaunchApplicationNotification || name == NSWorkspace.didTerminateApplicationNotification
             workspaceTokens.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                if relaunch { self?.resync() }
-                self?.schedule()
+                Task { @MainActor [weak self] in
+                    if relaunch { self?.resync() }
+                    self?.schedule()
+                }
             })
         }
         screenToken = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.schedule()
+            Task { @MainActor [weak self] in self?.schedule() }
         }
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { _ in
-            ZoneTabWatch.shared.schedule()
+            onMainActor { ZoneTabWatch.shared.schedule() }
         }
         resync()
         noteMoved()
@@ -281,19 +284,23 @@ final class ZoneTabWatch {
 }
 
 private func zoneTabAXCallback(_ observer: AXObserver, _ element: AXUIElement, _ notification: CFString, _ refcon: UnsafeMutableRawPointer?) {
-    DispatchQueue.main.async { ZoneTabWatch.shared.schedule() }
+    onMainActor { ZoneTabWatch.shared.schedule() }
 }
 
 private func zoneRailEventTap(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent, _ refcon: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-        ZoneTabWatch.shared.reenableTap()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { ZoneTabWatch.shared.reenableTap() }
+        } else {
+            onMainActor { ZoneTabWatch.shared.reenableTap() }
+        }
         return Unmanaged.passUnretained(event)
     }
     let point = event.location
     if Thread.isMainThread {
-        ZoneTabWatch.shared.notePointer(at: point)
+        MainActor.assumeIsolated { ZoneTabWatch.shared.notePointer(at: point) }
     } else {
-        DispatchQueue.main.async { ZoneTabWatch.shared.notePointer(at: point) }
+        onMainActor { ZoneTabWatch.shared.notePointer(at: point) }
     }
     return Unmanaged.passUnretained(event)
 }

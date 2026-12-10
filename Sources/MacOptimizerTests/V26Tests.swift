@@ -24,12 +24,14 @@ final class FakeDriver: SplitWindowDriver {
     }
 }
 
+@MainActor
 final class FakeTracker: SplitAppTracker {
     var lastExternal: SplitTarget?; var reactivated: [pid_t] = []
     init(_ t: SplitTarget?) { lastExternal = t }
     func reactivate(_ t: SplitTarget) { reactivated.append(t.pid) }
 }
 
+@MainActor
 enum V26 {
     static func tests() {
         typealias T = MOTests

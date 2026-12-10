@@ -87,12 +87,12 @@ enum RecordsHistory {
 
 // MARK: - 异步恢复（同一项执行中禁止重复，完成后原地更新）
 extension CleanStore {
-    func restoreAsync(_ r: CleanRecord, completion: ((CleanRestore.Outcome) -> Void)? = nil) {
+    func restoreAsync(_ r: CleanRecord, completion: (@MainActor @Sendable (CleanRestore.Outcome) -> Void)? = nil) {
         guard !restoringIDs.contains(r.id) else { return }
         restoringIDs.insert(r.id)
         DispatchQueue.global(qos: .userInitiated).async {
             let o = CleanRestore.restore(r)
-            DispatchQueue.main.async {
+            onMainActor {
                 self.applyRestore(r, o)
                 self.restoringIDs.remove(r.id)
                 completion?(o)
@@ -101,12 +101,12 @@ extension CleanStore {
     }
 }
 extension Uninstaller {
-    func restoreAsync(_ rec: UninstallRecord, completion: ((Int, Int) -> Void)? = nil) {
+    func restoreAsync(_ rec: UninstallRecord, completion: (@MainActor @Sendable (Int, Int) -> Void)? = nil) {
         guard !restoringIDs.contains(rec.id) else { return }
         restoringIDs.insert(rec.id)
         DispatchQueue.global(qos: .userInitiated).async {
             let (ok, skipped) = Uninstaller.moveBack(rec)
-            DispatchQueue.main.async {
+            onMainActor {
                 self.applyRestore(rec, ok: ok, skipped: skipped)
                 self.restoringIDs.remove(rec.id)
                 completion?(ok, skipped)

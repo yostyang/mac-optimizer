@@ -71,6 +71,7 @@ enum TrafficParse {
         return false
     }
 }
+@MainActor
 final class TrafficStore: ObservableObject {
     static let shared = TrafficStore()
     @Published var buckets: [TrafficBucket] = []
@@ -119,8 +120,10 @@ final class TrafficStore: ObservableObject {
     func startMinuteTimer() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
-            let s = Monitor.shared.s
-            TrafficStore.shared.add(downBps: s.downBps, upBps: s.upBps, tun: TrafficParse.tunActive())
+            onMainActor {
+                let s = Monitor.shared.s
+                TrafficStore.shared.add(downBps: s.downBps, upBps: s.upBps, tun: TrafficParse.tunActive())
+            }
         }
     }
     func stopMinuteTimer() { timer?.invalidate(); timer = nil }
@@ -128,7 +131,7 @@ final class TrafficStore: ObservableObject {
         DispatchQueue.global().async {
             let out = ProcessRunner.run("/usr/sbin/lsof", ["-i", "-P", "-n"]).out
             let apps = TrafficParse.parseLsof(out)
-            DispatchQueue.main.async {
+            onMainActor {
                 self.apps = apps
                 self.appsNote = "口径说明：按应用一栏是联网连接数，不是按应用字节数（系统没有公开按应用字节接口）；总速率来自系统主接口，TUN 时只按主接口统计、不重复加总。"
             }
@@ -150,6 +153,7 @@ enum NetInfoParse {
         return (ssid, rssi, channel, tx)
     }
 }
+@MainActor
 final class NetInfo: ObservableObject {
     static let shared = NetInfo()
     @Published var wifi = "未读取"
@@ -162,23 +166,24 @@ final class NetInfo: ObservableObject {
         DispatchQueue.global().async {
             let a = NetInfoParse.airport(ProcessRunner.run("/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport", ["-I"]).out)
             let wifi = a.ssid.isEmpty ? "未连接 Wi-Fi 或读不到" : "\(a.ssid) · 信号 \(a.rssi) dBm · 信道 \(a.channel) · 速率 \(a.tx) Mbps"
-            var ip = "不可读"
-            var chat = "连不上"
+            let ipBox = LockedBox("不可读")
+            let chatBox = LockedBox("连不上")
             let g = DispatchGroup()
             g.enter()
             URLSession.shared.dataTask(with: URL(string: "https://api.ipify.org")!) { d, _, _ in
-                if let d, let s = String(data: d, encoding: .utf8), !s.isEmpty { ip = s }
+                if let d, let s = String(data: d, encoding: .utf8), !s.isEmpty { ipBox.value = s }
                 g.leave()
             }.resume()
             g.enter()
             var req = URLRequest(url: URL(string: "https://chatgpt.com")!, timeoutInterval: 8)
             req.httpMethod = "HEAD"
             URLSession.shared.dataTask(with: req) { _, resp, err in
-                if err == nil, let h = resp as? HTTPURLResponse, h.statusCode < 400 { chat = "能连上" }
+                if err == nil, let h = resp as? HTTPURLResponse, h.statusCode < 400 { chatBox.value = "能连上" }
                 g.leave()
             }.resume()
             _ = g.wait(timeout: .now() + 10)
-            DispatchQueue.main.async { self.wifi = wifi; self.publicIP = ip; self.chatGPT = chat; self.running = false }
+            let ip = ipBox.value, chat = chatBox.value
+            onMainActor { self.wifi = wifi; self.publicIP = ip; self.chatGPT = chat; self.running = false }
         }
     }
 }

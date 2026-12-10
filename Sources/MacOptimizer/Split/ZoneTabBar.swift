@@ -81,6 +81,7 @@ private struct ZoneRailHostView: View {
     }
 }
 
+@MainActor
 enum ZoneTabOverlay {
     static var sink: (([ZoneStack]) -> Void)?
     private static var panels: [String: NSPanel] = [:]

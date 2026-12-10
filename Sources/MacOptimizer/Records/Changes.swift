@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 import Foundation
-import UserNotifications
+@preconcurrency import UserNotifications
 
 enum ChangeKind: String, Codable {
     case dns = "DNS"
@@ -24,6 +24,7 @@ struct ChangeRecord: Identifiable, Codable, Equatable {
     var reversible: Bool
     var restoreNote: String
 }
+@MainActor
 final class ChangeLog: ObservableObject {
     static let shared = ChangeLog()
     @Published var records: [ChangeRecord] = []
@@ -145,6 +146,7 @@ private struct SystemAlertHistory: Codable {
     var batteryHealth: Int?
 }
 
+@MainActor
 final class V19Store: ObservableObject {
     static let shared = V19Store()
     @Published var settings = V19Settings()
@@ -174,15 +176,16 @@ final class V19Store: ObservableObject {
         Monitor.shared.alertsEnabled = enabled
         guard !MOTests.active else { return }
         if enabled {
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in self.refreshPermission() }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in onMainActor { self.refreshPermission() } }
         } else { refreshPermission() }
     }
     func refreshPermission() {
         guard !MOTests.active else { permissionText = "开启提醒时再申请通知权限"; return }
         UNUserNotificationCenter.current().getNotificationSettings { status in
-            DispatchQueue.main.async {
-                self.permissionStatus = status.authorizationStatus
-                switch status.authorizationStatus {
+            let authStatus = status.authorizationStatus
+            onMainActor {
+                self.permissionStatus = authStatus
+                switch authStatus {
                 case .authorized, .provisional: self.permissionText = "系统通知已允许"
                 case .denied: self.permissionText = "系统通知未允许，异常仍会记在这里"
                 case .notDetermined: self.permissionText = "开启提醒时再申请通知权限"
@@ -202,7 +205,9 @@ final class V19Store: ObservableObject {
             content.title = event.title; content.body = "点此查看当前状态和处理建议。"
             content.userInfo = ["page": event.page.storageKey]
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "system-" + event.rawValue, content: content, trigger: nil)) { error in
-                if let error { DispatchQueue.main.async { self.lastAlertText = event.title + "（系统通知未送达：" + error.localizedDescription + "）" } }
+                if let msg = error?.localizedDescription {
+                    onMainActor { self.lastAlertText = event.title + "（系统通知未送达：" + msg + "）" }
+                }
             }
             refreshPermission()
         }

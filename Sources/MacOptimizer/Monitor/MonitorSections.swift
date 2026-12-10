@@ -4,6 +4,7 @@ import SwiftUI
 
 // MARK: - 菜单栏面板偏好
 /// 面板快捷操作（默认 4 个，可在面板「编辑」或设置页增减）与进程列表展开状态
+@MainActor
 final class PanelPrefs: ObservableObject {
     static let defaultIDs = ["act.mic", "act.awake", "act.charge", "act.dock"]   // 与 known 同序
     static let idsKey = "panel.quickActions", procKey = "panel.procExpanded"

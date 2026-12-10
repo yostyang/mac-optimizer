@@ -106,9 +106,9 @@ extension MOTests {
         try! Data([1]).write(to: a); try! Data([2]).write(to: b)
         let store = CleanStore(); store.items = [CleanItem(category: "缓存", path: a.path, size: 1, selected: true), CleanItem(category: "缓存", path: b.path, size: 1, selected: true)]
         store.records = []; store.whitelist = []
-        var failB = true
+        let failB = AtomicFlag(true)
         store.moveToTrash = { url in
-            if url == b && failB { throw NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "模拟权限错误"]) }
+            if url == b && failB.value { throw NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "模拟权限错误"]) }
             let target = tmp.appendingPathComponent("moved-" + url.lastPathComponent)
             try FileManager.default.moveItem(at: url, to: target); return target
         }
@@ -116,13 +116,13 @@ extension MOTests {
         check(waitUntil(2) { !store.trashing } && store.items.map(\.path) == [b.path] && store.items[0].selected, "部分成功只移除成功项，失败项仍选中")
         check(store.failures[b.path] == "模拟权限错误" && store.note.contains("未完成") && FileManager.default.fileExists(atPath: b.path), "保留原错误和实际未移动文件")
         check(store.records.count == 1 && store.records[0].trashPath != nil, "只为成功项记录真实目标位置")
-        failB = false; store.trashSelected()
+        failB.value = false; store.trashSelected()
         check(waitUntil(2) { !store.trashing } && store.items.isEmpty && store.records.count == 2 && store.failures.isEmpty, "重试只处理剩余项，不重复移动成功文件")
         store.items = [CleanItem(category: "缓存", path: tmp.appendingPathComponent("protected").path, size: 1, selected: true)]
-        store.whitelist = [store.items[0].path]; var moved = false
-        store.moveToTrash = { _ in moved = true; return nil }
+        store.whitelist = [store.items[0].path]; let moved = AtomicFlag()
+        store.moveToTrash = { _ in moved.value = true; return nil }
         store.trashSelected()
-        check(waitUntil(1) { !store.trashing } && !moved && store.items.count == 1, "扫描后添加白名单，执行前仍会拦住")
+        check(waitUntil(1) { !store.trashing } && !moved.value && store.items.count == 1, "扫描后添加白名单，执行前仍会拦住")
         check(CleanLogic.isProtected(NSHomeDirectory() + "/Pictures") && CleanLogic.isProtected(NSHomeDirectory() + "/Library/../Documents/private"), "保护目录本身和含父路径的写法")
         let old = "[{\"id\":\"00000000-0000-0000-0000-000000000001\",\"date\":0,\"path\":\"/tmp/test\",\"size\":1,\"trashed\":true}]"
         check((try? JSONDecoder().decode([CleanRecord].self, from: Data(old.utf8)))?.first?.trashPath == nil, "旧版清理记录可读取")

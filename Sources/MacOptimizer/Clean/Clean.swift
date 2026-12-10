@@ -7,11 +7,13 @@ import SwiftUI
 import AppKit
 import Foundation
 
+@MainActor
 final class CleanStore: ObservableObject {
     static let shared = CleanStore()
     @Published var items: [CleanItem] = []
     @Published var scanning = false
-    @Published var cancelled = false
+    @Published var cancelled = false { didSet { cancelFlag.value = cancelled } }
+    private let cancelFlag = AtomicFlag()
     @Published var whitelist: [String] = []
     @Published var records: [CleanRecord] = []
     @Published var note = ""
@@ -21,7 +23,7 @@ final class CleanStore: ObservableObject {
     @Published var restoreNote = ""
     /// 2.16 N8：正在恢复的记录（按稳定 UUID），执行中同一项不能重复点
     @Published var restoringIDs: Set<UUID> = []
-    var moveToTrash: (URL) throws -> URL? = { url in
+    var moveToTrash: @Sendable (URL) throws -> URL? = { url in
         var result: NSURL?
         try FileManager.default.trashItem(at: url, resultingItemURL: &result)
         return result as URL?
@@ -68,6 +70,7 @@ final class CleanStore: ObservableObject {
         failures = [:]
         scanning = true; cancelled = false; note = ""
         let whitelist = self.whitelist
+        let cancelFlag = self.cancelFlag
         DispatchQueue.global(qos: .userInitiated).async {
             let h = NSHomeDirectory()
             let roots: [(String, String)] = [
@@ -77,24 +80,24 @@ final class CleanStore: ObservableObject {
             ]
             var found: [CleanItem] = []
             for (root, cat) in roots {
-                if self.cancelled { break }
+                if cancelFlag.value { break }
                 // 只汇总目录级条目，不把缓存里几万个小文件全列出来：目录大小用 scanDirSize 算
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: root, isDirectory: &isDir), isDir.boolValue else { continue }
                 let subs = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
                 for sub in subs.prefix(200) {
-                    if self.cancelled { break }
+                    if cancelFlag.value { break }
                     let full = (root as NSString).appendingPathComponent(sub)
                     if CleanLogic.isProtected(full) || CleanLogic.isWhitelisted(full, whitelist: whitelist) { continue }
-                    let size = CleanLogic.scanDirSize(full, isCancelled: { self.cancelled })
+                    let size = CleanLogic.scanDirSize(full, isCancelled: { cancelFlag.value })
                     if size > 0 { found.append(CleanItem(category: cat, path: full, size: size)) }
                 }
             }
             // 安装包与开发构建产物：只看下载目录和已知 DerivedData，不扫全盘
             let dl = h + "/Downloads"
-            if !self.cancelled, let subs = try? FileManager.default.contentsOfDirectory(atPath: dl) {
+            if !cancelFlag.value, let subs = try? FileManager.default.contentsOfDirectory(atPath: dl) {
                 for sub in subs where sub.hasSuffix(".dmg") || sub.hasSuffix(".pkg") {
-                    if self.cancelled { break }
+                    if cancelFlag.value { break }
                     let full = (dl as NSString).appendingPathComponent(sub)
                     let size = (try? FileManager.default.attributesOfItem(atPath: full)[.size] as? Int64) ?? 0
                     if size > 0 && !CleanLogic.isWhitelisted(full, whitelist: whitelist) {
@@ -103,27 +106,30 @@ final class CleanStore: ObservableObject {
                 }
             }
             let dd = h + "/Library/Developer/Xcode/DerivedData"
-            if !self.cancelled, let subs = try? FileManager.default.contentsOfDirectory(atPath: dd) {
+            if !cancelFlag.value, let subs = try? FileManager.default.contentsOfDirectory(atPath: dd) {
                 for sub in subs {
-                    if self.cancelled { break }
+                    if cancelFlag.value { break }
                     let full = (dd as NSString).appendingPathComponent(sub)
                     if CleanLogic.isProtected(full) || CleanLogic.isWhitelisted(full, whitelist: whitelist) { continue }
-                    let size = CleanLogic.scanDirSize(full, isCancelled: { self.cancelled })
+                    let size = CleanLogic.scanDirSize(full, isCancelled: { cancelFlag.value })
                     if size > 0 { found.append(CleanItem(category: "开发构建产物", path: full, size: size)) }
                 }
             }
             found.sort { $0.size > $1.size }
-            DispatchQueue.main.async { self.items = found; self.scanning = false; self.note = found.isEmpty ? "没有扫到可清理项" : "已扫到 \(found.count) 项，勾选后点“移到废纸篓”才会动" }
+            let result = found
+            onMainActor { self.items = result; self.scanning = false; self.note = result.isEmpty ? "没有扫到可清理项" : "已扫到 \(result.count) 项，勾选后点“移到废纸篓”才会动" }
         }
     }
     func scanLargeFiles() {
         guard !scanning, !trashing else { return }
         failures = [:]
         scanning = true; cancelled = false
+        let whitelist = self.whitelist
+        let cancelFlag = self.cancelFlag
         DispatchQueue.global().async {
-            let found = CleanLogic.largeFiles(root: NSHomeDirectory() + "/Downloads", minSize: 100 * 1_048_576, maxCount: 50, isCancelled: { self.cancelled })
-            let filtered = found.filter { !CleanLogic.isProtected($0.path) && !CleanLogic.isWhitelisted($0.path, whitelist: self.whitelist) }
-            DispatchQueue.main.async { self.items = filtered; self.scanning = false; self.note = "大文件只扫了下载目录（限深度、限 50 项），不是全盘遍历" }
+            let found = CleanLogic.largeFiles(root: NSHomeDirectory() + "/Downloads", minSize: 100 * 1_048_576, maxCount: 50, isCancelled: { cancelFlag.value })
+            let filtered = found.filter { !CleanLogic.isProtected($0.path) && !CleanLogic.isWhitelisted($0.path, whitelist: whitelist) }
+            onMainActor { self.items = filtered; self.scanning = false; self.note = "大文件只扫了下载目录（限深度、限 50 项），不是全盘遍历" }
         }
     }
     func trashSelected() {
@@ -145,18 +151,22 @@ final class CleanStore: ObservableObject {
                         completed.append(CleanRecord(date: Date(), path: item.path, size: item.size, trashed: true, trashPath: destination?.path))
                     } catch { errors[item.path] = error.localizedDescription }
                 }
-                DispatchQueue.main.async { self.note = "正在处理 \(index + 1)/\(selected.count) 项…" }
+                let step = index + 1
+                let total = selected.count
+                onMainActor { self.note = "正在处理 \(step)/\(total) 项…" }
             }
-            DispatchQueue.main.async {
-                let paths = Set(completed.map(\.path))
+            let doneCompleted = completed
+            let doneErrors = errors
+            onMainActor {
+                let paths = Set(doneCompleted.map(\.path))
                 self.items.removeAll { paths.contains($0.path) }
-                self.failures = errors; self.records += completed
-                for record in completed {
+                self.failures = doneErrors; self.records += doneCompleted
+                for record in doneCompleted {
                     ChangeLog.shared.add(kind: .clean, title: "清理到废纸篓：" + (record.path as NSString).lastPathComponent,
                                          detail: record.path + "（" + CleanLogic.fmtSize(record.size) + "）", reversible: record.trashPath != nil,
                                          restoreNote: record.trashPath != nil ? CleanRecordsCard.restoreHint : "从废纸篓手动放回原位置")
                 }
-                self.note = "已移到废纸篓 \(completed.count) 项" + (errors.isEmpty ? "，可从废纸篓放回" : "；\(errors.count) 项未完成，已保留，可检查后重试")
+                self.note = "已移到废纸篓 \(doneCompleted.count) 项" + (doneErrors.isEmpty ? "，可从废纸篓放回" : "；\(doneErrors.count) 项未完成，已保留，可检查后重试")
                 self.trashing = false; self.saveRecords()
             }
         }

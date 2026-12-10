@@ -1,6 +1,6 @@
 import Foundation
 import AppKit
-import UserNotifications
+@preconcurrency import UserNotifications
 import Darwin
 
 // MARK: - 设置（全部持久化，打扰型功能默认关闭）
@@ -152,22 +152,28 @@ struct EnergyStore: Codable, Equatable {
     }
 }
 
+@MainActor
 final class EnergyTracker: ObservableObject {
     static let shared = EnergyTracker()
     @Published private(set) var store = EnergyStore()
     @Published private(set) var live: [(app: String, watts: Double)] = []
-    private var prev: [Int32: UInt64] = [:]; private var prevT = Date()
-    private var names: [Int32: String] = [:]
+    private final class SamplerState: @unchecked Sendable {
+        var prev: [Int32: UInt64] = [:]
+        var prevT = Date()
+        var names: [Int32: String] = [:]
+        var lastSave = Date()
+    }
+    private let sampler = SamplerState()
     private var timer: DispatchSourceTimer?
     private let q = DispatchQueue(label: "energy", qos: .background)
-    private var lastSave = Date(), lastHourChecked = 0
+    private var lastHourChecked = 0
     var onDrain: ((String, Double) -> Void)?
-    static var fileURL: URL = {
+    nonisolated(unsafe) static var fileURL: URL = {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacOptimizer")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d.appendingPathComponent("energy.json")
     }()
-    private static let respFn: (@convention(c) (Int32) -> Int32)? = {
+    private nonisolated static let respFn: (@convention(c) (Int32) -> Int32)? = {
         dlsym(dlopen(nil, RTLD_NOW), "responsibility_get_pid_responsible_for_pid").map { unsafeBitCast($0, to: (@convention(c) (Int32) -> Int32).self) }
     }()
 
@@ -176,70 +182,78 @@ final class EnergyTracker: ObservableObject {
         if let d = try? Data(contentsOf: EnergyTracker.fileURL), let s = try? JSONDecoder().decode(EnergyStore.self, from: d) { store = s }
         let t = DispatchSource.makeTimerSource(queue: q)
         t.schedule(deadline: .now(), repeating: interval, leeway: .seconds(10))
-        t.setEventHandler { [weak self] in self?.sample() }
+        let state = sampler
+        t.setEventHandler { [weak self] in Self.runSample(state: state, target: self) }
         timer = t; t.resume()
     }
     func stop() { timer?.cancel(); timer = nil; save() }
-    func sampleNow() { q.async { self.sample() } }
-    func save() {
+    func sampleNow() {
+        let state = sampler
+        q.async { [weak self] in Self.runSample(state: state, target: self) }
+    }
+    nonisolated func save() {
         if Thread.isMainThread {
-            Self.writeStore(store)
+            let s = MainActor.assumeIsolated { self.store }
+            Self.writeStore(s)
         } else {
-            DispatchQueue.main.async { [weak self] in
+            onMainActor { [weak self] in
                 guard let self else { return }
                 let snapshot = self.store
                 self.q.async { Self.writeStore(snapshot) }
             }
         }
     }
-    private static func writeStore(_ s: EnergyStore) {
+    nonisolated private static func writeStore(_ s: EnergyStore) {
         if let d = try? JSONEncoder().encode(s) { try? d.write(to: EnergyTracker.fileURL, options: .atomic) }
     }
-    private func appName(_ pid: Int32) -> String {
-        if let n = names[pid] { return n }
+    nonisolated private static func appName(_ pid: Int32, state: SamplerState) -> String {
+        if let n = state.names[pid] { return n }
         let owner = EnergyTracker.respFn?(pid) ?? pid
         var n = ""
         if let a = NSRunningApplication(processIdentifier: owner > 0 ? owner : pid), let ln = a.localizedName { n = ln }
         if n.isEmpty { var b = [CChar](repeating: 0, count: 256); proc_name(owner > 0 ? owner : pid, &b, 256); n = String(cString: b) }
         if n.isEmpty { n = "pid \(pid)" }
-        names[pid] = n; return n
+        state.names[pid] = n; return n
     }
-    private func sample() {
+    nonisolated private static func runSample(state: SamplerState, target: EnergyTracker?) {
         let n = proc_listallpids(nil, 0); guard n > 0 else { return }
         var pids = [Int32](repeating: 0, count: Int(n) + 64)
         let got = Int(proc_listallpids(&pids, Int32(pids.count * 4)))
-        let now = Date(); let dt = now.timeIntervalSince(prevT)
+        let now = Date(); let dt = now.timeIntervalSince(state.prevT)
         var cur: [Int32: UInt64] = [:]; var perApp: [String: Double] = [:]
         for pid in pids.prefix(max(0, got)) where pid > 0 {
             var ri = rusage_info_v6()
             let r = withUnsafeMutablePointer(to: &ri) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) } }
             guard r == 0 else { continue }
             cur[pid] = ri.ri_energy_nj
-            if let p = prev[pid], ri.ri_energy_nj > p + 1_000_000 { perApp[appName(pid), default: 0] += Double(ri.ri_energy_nj - p) / 1e9 }   // 只为有耗电的进程解析名称
+            if let p = state.prev[pid], ri.ri_energy_nj > p + 1_000_000 { perApp[appName(pid, state: state), default: 0] += Double(ri.ri_energy_nj - p) / 1e9 }   // 只为有耗电的进程解析名称
         }
-        names = names.filter { cur[$0.key] != nil }
-        let hadPrev = !prev.isEmpty
-        prev = cur; prevT = now
+        state.names = state.names.filter { cur[$0.key] != nil }
+        let hadPrev = !state.prev.isEmpty
+        state.prev = cur; state.prevT = now
         guard hadPrev, dt > 0 else { return }
-        let liveRows = perApp.map { (app: $0.key, watts: $0.value / dt) }.sorted { $0.watts > $1.watts }.prefix(8)
-        let shouldSave = now.timeIntervalSince(lastSave) > 600
-        if shouldSave { lastSave = now }
-        DispatchQueue.main.async {
-            for (a, j) in perApp { self.store.add(a, joules: j, at: now) }
-            self.store.markSampled(at: now)
-            self.store.prune(now: now)
-            self.live = Array(liveRows)
+        let liveRows = Array(perApp.map { (app: $0.key, watts: $0.value / dt) }.sorted { $0.watts > $1.watts }.prefix(8))
+        let perAppSnapshot = perApp
+        let shouldSave = now.timeIntervalSince(state.lastSave) > 600
+        if shouldSave { state.lastSave = now }
+        onMainActor {
+            guard let target else { return }
+            for (a, j) in perAppSnapshot { target.store.add(a, joules: j, at: now) }
+            target.store.markSampled(at: now)
+            target.store.prune(now: now)
+            target.live = liveRows
             let h = Int(now.timeIntervalSince1970 / 3600)
-            if h != self.lastHourChecked { if self.lastHourChecked != 0 { for (a, wh) in self.store.abnormal(now: now) { self.onDrain?(a, wh) } }; self.lastHourChecked = h }
+            if h != target.lastHourChecked { if target.lastHourChecked != 0 { for (a, wh) in target.store.abnormal(now: now) { target.onDrain?(a, wh) } }; target.lastHourChecked = h }
             if shouldSave {
-                let snapshot = self.store
-                self.q.async { Self.writeStore(snapshot) }
+                let snapshot = target.store
+                target.q.async { Self.writeStore(snapshot) }
             }
         }
     }
 }
 
 // MARK: - 提醒发送
+@MainActor
 final class BatteryAlerts: ObservableObject {
     static let shared = BatteryAlerts()
     /// 可注入存储：测试实例用独立 suite，写不进去用户的真实设置
@@ -257,12 +271,13 @@ final class BatteryAlerts: ObservableObject {
 
     func requestAuth() {
         guard !MOTests.active, Bundle.main.bundleIdentifier != nil else { return }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in self.refreshPermission() }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in onMainActor { self.refreshPermission() } }
     }
     func refreshPermission() {
         guard !MOTests.active, Bundle.main.bundleIdentifier != nil else { return }
         UNUserNotificationCenter.current().getNotificationSettings { st in
-            DispatchQueue.main.async { self.permission = st.authorizationStatus }
+            let auth = st.authorizationStatus
+            onMainActor { self.permission = auth }
         }
     }
     /// 提醒开启时的系统权限说明：只有系统确实允许才说「已生效」

@@ -112,6 +112,7 @@ enum SidebarCatalog {
     }
 }
 
+@MainActor
 final class SidebarStore: ObservableObject {
     static let shared = SidebarStore()
     @Published private(set) var layout = SidebarLayout()

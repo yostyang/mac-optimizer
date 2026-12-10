@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 import ServiceManagement
 
+@MainActor
 final class ChargeClient: ObservableObject {
     enum Phase: Equatable { case unsupported, notInstalled, needsApproval, starting, ready, failed(String) }
     enum RetrySetting { case limit(Int, Bool), sail(Int), discharge(Bool), led(Bool), topUp(Bool) }
@@ -36,7 +37,7 @@ final class ChargeClient: ObservableObject {
             if phase != .ready { phase = .starting }
             proxy { p in p.status { d in
                 let s = try? JSONDecoder().decode(ChargeStatus.self, from: d)
-                DispatchQueue.main.async { if let s { self.st = s; self.phase = .ready; self.keepSettings(s.settings) } }
+                onMainActor { if let s { self.st = s; self.phase = .ready; self.keepSettings(s.settings) } }
             } }
         @unknown default: phase = .notInstalled
         }
@@ -54,8 +55,8 @@ final class ChargeClient: ObservableObject {
         retrySetting = nil
         busy = true
         ChargeSettingsBackup.clear(defaults: backupDefaults)   // 主动卸载 = 恢复默认，不再按备份补写
-        let finish = {
-            DispatchQueue.main.async {
+        let finish: @Sendable () -> Void = {
+            onMainActor {
                 do { try self.daemon.unregister() } catch { self.note = "卸载失败：\(error.localizedDescription)" }
                 self.busy = false; self.drop(); self.st = ChargeStatus(); self.st.caps = self.localCaps; self.refresh()
             }
@@ -63,24 +64,24 @@ final class ChargeClient: ObservableObject {
         if phase == .ready {
             proxy(onError: { self.busy = false }) { $0.resetDefaults { ok, msg in
                 if ok { finish() }
-                else { DispatchQueue.main.async { self.note = msg; self.busy = false; self.refresh() } }
+                else { onMainActor { self.note = msg; self.busy = false; self.refresh() } }
             } }
         } else { finish() }
     }
     /// 每次启动核对充电助手：本次安装之前就在运行的旧助手（例如旧 App 被拖进废纸篓后仍在运行）会被切换到新版。
     /// 助手代码没变时授权保留；变了则明确提示去「登录项与扩展」再允许一次。原设置存在系统目录，不会丢。
     static let buildKey = "chargeHelperBuild"
-    func repairAfterUpdate(completion: ((Bool) -> Void)? = nil) {
+    func repairAfterUpdate(completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
         guard !offline, localCaps.any else { completion?(false); return }
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
-        let probe = helperProbe, control = helperControl
-        guard control.status != .notRegistered, control.status != .notFound else {
+        let probeBox = LockedBox(helperProbe), controlBox = LockedBox(helperControl)
+        guard helperControl.status != .notRegistered, helperControl.status != .notFound else {
             UserDefaults.standard.set(build, forKey: Self.buildKey); completion?(true); return
         }
         upgrade = .checking
         DispatchQueue.global(qos: .utility).async {
-            let outcome = HelperCheck.run(probe: probe, control: control)
-            DispatchQueue.main.async {
+            let outcome = HelperCheck.run(probe: probeBox.value, control: controlBox.value)
+            onMainActor {
                 switch outcome {
                 case .ok, .skipped: self.upgrade = .none
                 case .repaired: self.upgrade = .repaired; self.note = ""
@@ -108,34 +109,35 @@ final class ChargeClient: ObservableObject {
         }
     }
     /// 独立连接探测助手是否在运行（同证书校验）
-    static func ping() -> Bool {
+    nonisolated static func ping() -> Bool {
         let c = NSXPCConnection(machServiceName: ChargeConst.label, options: .privileged)
         c.remoteObjectInterface = NSXPCInterface(with: ChargeHelperProtocol.self)
         if #available(macOS 13.0, *) { c.setCodeSigningRequirement("identifier \"\(ChargeConst.label)\" and certificate leaf = H\"\(ChargeConst.certLeaf)\"") }
         c.resume(); defer { c.invalidate() }
-        let sem = DispatchSemaphore(value: 0); var ok = false
+        let sem = DispatchSemaphore(value: 0); let okBox = AtomicFlag()
         let p = c.remoteObjectProxyWithErrorHandler { _ in sem.signal() } as? ChargeHelperProtocol
-        p?.status { d in ok = !d.isEmpty; sem.signal() }
-        _ = sem.wait(timeout: .now() + 3); return ok
+        p?.status { d in okBox.value = !d.isEmpty; sem.signal() }
+        _ = sem.wait(timeout: .now() + 3); return okBox.value
     }
     private func drop() { conn?.invalidate(); conn = nil }
-    private func proxy(onError: (() -> Void)? = nil, _ f: (ChargeHelperProtocol) -> Void) {
+    private func proxy(onError: (@MainActor @Sendable () -> Void)? = nil, _ f: (ChargeHelperProtocol) -> Void) {
         if conn == nil {
             let c = NSXPCConnection(machServiceName: ChargeConst.label, options: .privileged)
             c.remoteObjectInterface = NSXPCInterface(with: ChargeHelperProtocol.self)
             // 反向校验：只和同一证书签名的助手通信
             if #available(macOS 13.0, *) { c.setCodeSigningRequirement("identifier \"\(ChargeConst.label)\" and certificate leaf = H\"\(ChargeConst.certLeaf)\"") }
-            c.invalidationHandler = { [weak self] in DispatchQueue.main.async { self?.conn = nil } }
+            c.invalidationHandler = { [weak self] in onMainActor { self?.conn = nil } }
             c.resume(); conn = c
         }
         let p = conn?.remoteObjectProxyWithErrorHandler { [weak self] e in
-            DispatchQueue.main.async { self?.note = "无法连接充电助手：\(e.localizedDescription)"; onError?() }
+            let msg = e.localizedDescription
+            onMainActor { self?.note = "无法连接充电助手：\(msg)"; onError?() }
         } as? ChargeHelperProtocol
         if let p { f(p) }
     }
     private func begin(_ action: RetrySetting) -> Int { requestID += 1; retrySetting = action; return requestID }
-    private func done(_ ok: Bool, _ msg: String, id: Int) {
-        DispatchQueue.main.async {
+    nonisolated private func done(_ ok: Bool, _ msg: String, id: Int) {
+        onMainActor {
             guard id == self.requestID else { return }
             self.note = ok ? "" : msg
             if ok { self.retrySetting = nil }
@@ -294,11 +296,12 @@ enum ChargeCLI {
             // 先尽量复位，再注销（XPC 失败也继续注销）
             p.resetDefaults { _, _ in }; _ = sem.wait(timeout: .now() + 2)
             c.invalidate()
-            do { try ChargeClient.shared.daemon.unregister(); print("ok unregistered") } catch { print("注销：\(error)"); rc = 1 }
+            do { try SMAppService.daemon(plistName: ChargeConst.plistName).unregister(); print("ok unregistered") } catch { print("注销：\(error)"); rc = 1 }
             return rc
         case "install":
             c.invalidate()
-            do { try ChargeClient.shared.daemon.register(); print("ok registered \(ChargeClient.shared.daemon.status.rawValue)") } catch { print("注册：\(error)"); rc = 1 }
+            let svc = SMAppService.daemon(plistName: ChargeConst.plistName)
+            do { try svc.register(); print("ok registered \(svc.status.rawValue)") } catch { print("注册：\(error)"); rc = 1 }
             return rc
         default: p.status { d in print(String(data: d, encoding: .utf8) ?? ""); sem.signal() }
         }

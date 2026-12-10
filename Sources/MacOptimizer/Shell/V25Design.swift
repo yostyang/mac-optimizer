@@ -436,6 +436,7 @@ struct ToastMessage: Identifiable, Equatable {
     let tint: Color
 }
 
+@MainActor
 final class ToastCenter: ObservableObject {
     static let shared = ToastCenter()
     @Published var current: ToastMessage?

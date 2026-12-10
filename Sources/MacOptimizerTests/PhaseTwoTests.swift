@@ -1,5 +1,6 @@
 import AppKit
 
+@MainActor
 enum PhaseTwo {
     static func tests() {
         typealias T = MOTests

@@ -7,25 +7,28 @@ enum OperationCheck {
         guard pid > 1 else { return false }
         return kill(pid, 0) == 0 || errno == EPERM
     }
+    @MainActor
     static func wait(timeout: TimeInterval = 8, conditionQueue: DispatchQueue? = nil,
-                     until condition: @escaping () -> Bool, completion: @escaping (Bool) -> Void) {
+                     until condition: @escaping @Sendable () -> Bool, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
         let deadline = Date().addingTimeInterval(timeout)
-        func poll() {
-            func checked(_ done: Bool) {
-                if done { completion(true) }
-                else if Date() >= deadline { completion(false) }
-                else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { poll() } }
-            }
-            if let queue = conditionQueue {
-                queue.async {
-                    let done = condition()
-                    DispatchQueue.main.async { checked(done) }
-                }
-            } else {
-                checked(condition())
-            }
+        Self.pollWait(deadline: deadline, conditionQueue: conditionQueue, until: condition, completion: completion)
+    }
+    @MainActor
+    private static func pollWait(deadline: Date, conditionQueue: DispatchQueue?,
+                                 until condition: @escaping @Sendable () -> Bool, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        let finish: @MainActor @Sendable (Bool) -> Void = { done in
+            if done { completion(true) }
+            else if Date() >= deadline { completion(false) }
+            else { onMainActor(after: 0.2) { Self.pollWait(deadline: deadline, conditionQueue: conditionQueue, until: condition, completion: completion) } }
         }
-        poll()
+        if let queue = conditionQueue {
+            queue.async {
+                let done = condition()
+                onMainActor { finish(done) }
+            }
+        } else {
+            finish(condition())
+        }
     }
     static func message(title: String, verified: Bool) -> String {
         verified ? "已确认完成：" + title : "尚未确认完成：" + title + "，请检查保存对话框或刷新后重试"
@@ -33,6 +36,7 @@ enum OperationCheck {
 }
 
 /// 工具页与键盘主操作共用：只有实际核验成功才更新统计。
+@MainActor
 final class ToolOperation: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var note = ""
@@ -44,24 +48,28 @@ final class ToolOperation: ObservableObject {
 
     @discardableResult
     func perform(_ row: Row, stats: CleanStats = .shared,
-                 completion: @escaping (Bool, String) -> Void = { _, _ in }) -> Bool {
+                 completion: @escaping @MainActor @Sendable (Bool, String) -> Void = { _, _ in }) -> Bool {
         guard !busy, row.actionTitle != nil, let action = row.action else { return false }
         busy = true; verified = nil
-        note = "正在执行：" + row.title
+        let title = row.title
+        let verifyBox = LockedBox(row.verify)
+        let actionBox = LockedBox(action)
+        note = "正在执行：" + title
         DispatchQueue.global(qos: .userInitiated).async {
-            action()
-            DispatchQueue.main.async {
-                guard let verify = row.verify else {
+            actionBox.value()
+            onMainActor {
+                guard let verify = verifyBox.value else {
                     self.busy = false; self.verified = false
-                    self.note = "已发起：" + row.title + "，请在系统设置或刷新后核对结果"
+                    self.note = "已发起：" + title + "，请在系统设置或刷新后核对结果"
                     completion(false, self.note)
                     return
                 }
-                self.note = "正在核对：" + row.title
+                let checkBox = LockedBox(verify)
+                self.note = "正在核对：" + title
                 // 登录项回读会执行 osascript；不能把同步系统调用放进主线程轮询。
-                OperationCheck.wait(timeout: self.verificationTimeout, conditionQueue: .global(qos: .utility), until: verify) { done in
+                OperationCheck.wait(timeout: self.verificationTimeout, conditionQueue: .global(qos: .utility), until: { checkBox.value() }) { done in
                     self.busy = false; self.verified = done
-                    self.note = OperationCheck.message(title: row.title, verified: done)
+                    self.note = OperationCheck.message(title: title, verified: done)
                     if done { stats.addOptimized(1) }
                     completion(done, self.note)
                 }
@@ -71,6 +79,7 @@ final class ToolOperation: ObservableObject {
     }
 }
 
+@MainActor
 final class OperationFeedback: ObservableObject {
     static let shared = OperationFeedback()
     @Published var busy = false
@@ -78,7 +87,7 @@ final class OperationFeedback: ObservableObject {
 }
 
 extension FixRunner {
-    @discardableResult static func perform(_ fix: Fix, completion: @escaping (Bool, String) -> Void = { _, _ in }) -> Bool {
+    @discardableResult static func perform(_ fix: Fix, completion: @escaping @MainActor @Sendable (Bool, String) -> Void = { _, _ in }) -> Bool {
         let feedback = OperationFeedback.shared
         guard !feedback.busy else { return false }
         let targets: [Int32]
@@ -91,7 +100,7 @@ extension FixRunner {
         }
         guard !targets.isEmpty else {
             let message = "目标进程当前未运行，无需处理"
-            feedback.note = message; DispatchQueue.main.async { completion(false, message) }; return true
+            feedback.note = message; onMainActor { completion(false, message) }; return true
         }
         guard run(fix) else { return false }
         let title = (fix.title ?? "操作").replacingOccurrences(of: "…", with: "")

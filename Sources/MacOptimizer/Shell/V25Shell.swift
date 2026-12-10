@@ -49,6 +49,7 @@ struct QuickAction: Identifiable {
     let run: () -> Void
 }
 
+@MainActor
 enum QuickActionList {
     static func all() -> [QuickAction] {
         let ui = UIState.shared, ka = KeepAwake.shared, cc = ChargeClient.shared, dock = DockMode.shared
@@ -128,6 +129,7 @@ struct CmdItem: Identifiable {
     var primary: CmdAction? { actions.first }
 }
 
+@MainActor
 enum CmdIndex {
     static func pages(_ q: String) -> [CmdItem] {
         navPages.filter { matches(q, $0.title + " " + $0.sub + " " + $0.group) }.map { p in
@@ -193,6 +195,7 @@ enum CmdIndex {
 }
 
 // MARK: - 外壳状态
+@MainActor
 final class Shell: ObservableObject {
     static let shared = Shell()
     @Published var query = "" { didSet { if query != oldValue { refresh() } } }
@@ -319,7 +322,7 @@ struct KeyRouter: NSViewRepresentable {
 }
 
 final class KeyView: NSView {
-    private var monitor: Any?
+    private nonisolated(unsafe) var monitor: Any?
     override var acceptsFirstResponder: Bool { true }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -527,6 +530,7 @@ final class PaletteWindow: NSPanel {
     override var canBecomeMain: Bool { true }
 }
 
+@MainActor
 final class CommandPalette: NSObject {
     static let shared = CommandPalette()
     private var window: NSWindow?

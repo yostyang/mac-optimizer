@@ -3,6 +3,7 @@ import AppKit
 import CoreAudio
 import Carbon
 
+@MainActor
 enum V217 {
     typealias T = MOTests
     static let out3 = [

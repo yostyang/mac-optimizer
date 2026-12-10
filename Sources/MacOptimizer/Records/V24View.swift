@@ -90,6 +90,7 @@ struct AppTrafficPopover: View {
         .onAppear { t.addLiveViewer() }.onDisappear { t.removeLiveViewer() }
     }
 }
+@MainActor
 enum NetPageLink {
     static func openTraffic() { Nav.shared.sel = .network; Nav.shared.netTab = 2; UIState.shared.openMain() }
 }

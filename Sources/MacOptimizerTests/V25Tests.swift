@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 import Carbon.HIToolbox
 
+@MainActor
 enum V25 {
     static func key(_ code: UInt16, _ chars: String = "", cmd: Bool = false, option: Bool = false) -> NSEvent {
         var f: NSEvent.ModifierFlags = []

@@ -2,6 +2,7 @@
 import SwiftUI
 import AppKit
 
+@MainActor
 enum PageExperienceTests {
     typealias T = MOTests
 

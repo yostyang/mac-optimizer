@@ -1,6 +1,6 @@
 # Mac 一键优化 · 开发交接
 
-更新：2026-12-10 · 代码版本 **2.21.0**（`CFBundleVersion` 54） · 已发布最新版 **2.19.0（50）** · 最低系统 macOS 13（各版本内容见文末分节，最新在最后）
+更新：2026-12-10 · 代码版本 **2.22.0**（`CFBundleVersion` 55） · 已发布最新版 **2.19.0（50）** · 最低系统 macOS 13（各版本内容见文末分节，最新在最后）
 
 界面规则的现行入口是 [docs/ui-spec-2.16.md](docs/ui-spec-2.16.md)：颜色、字号、内边距、布局门槛、对比度口径和 N1–N10 状态都记在那里；本文只讲怎么跑起来和每个版本的实现细节。
 
@@ -391,6 +391,15 @@
 
 - **工作模式**：`WorkMode.swift` / `WorkModeView.swift`。只保存用户勾选的窗口（bundle id，没有 bundle id 时用应用名）及其相对所在显示器可用区域的位置和大小，键 `work.layouts.v1`。恢复必须先预览；确认时再核对一次。显示器不在当前排列、窗口放不进现在的可用区域、应用没开、窗口标题对不上或有多个同名窗口、窗口不可移动，都会跳过并写明原因。能放的照放。不启动应用，不退出任何应用。保存、删除、重命名和这次窗口移动各自可以撤销一步。
 - **应用默认分区**：`AppZones.swift`。一个应用在一块屏幕上指定一个区（栏 + 整栏 / 上 / 下），键 `split.appZones.v1`。右栏已经上下拆分时，两个应用可以分别放上半区和下半区。2.18 的记录没有 `role` / `joinsStack`，读出来仍是最前面的窗口、不叠放。没打开的应用跳过，不启动。
+
+## 2.22.0（AppEnvironment 单例收敛与全仓库 Swift 6 严格并发）
+
+- **依赖容器收敛**：新增 `Shell/AppEnvironment.swift`，集中汇聚 29 个核心状态对象（`AppEnvironment.live` 注入 `RootView`，支持测试按需替换独立实例）；同时提供 `AtomicFlag`、`LockedBox` 与 `onMainActor` 并发原语。
+- **全仓库 `-strict-concurrency=complete` 零告警**：
+  - 全量 UI/控制器 `ObservableObject`（Clean / Records / Network / Devices / Monitor / Split / Shell）与测试套统一标注 `@MainActor`；
+  - 消除跨线程可变捕获数据竞争（`CleanStore.cancelled`、`NetDiag`、`NetCard`、`SpeedTest24`、`NetInfo`、`BTBattery`、`DisplayManager`、`EnergyTracker`、`Monitor` 等），`AudioDevices` / `Mic` 属性地址改为计算属性消除可变全局状态；
+  - `build.sh` 主程序编译与 `Package.swift` 默认开启 `-strict-concurrency=complete`（**未改动 `ChargeHelper` / `ChargeCore` / `DNSCore` 编译参数与源码**，助手签名哈希保持不变）。
+- **自检**：新增 `V222Tests.swift`（6 项断言），全仓库生产与测试包均在 `-strict-concurrency=complete` 下达成 **0 错误 0 告警**。
 
 ## 2.21.0（模块归位、大文件拆分与构建/Lint 提速）
 

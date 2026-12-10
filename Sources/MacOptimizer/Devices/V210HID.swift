@@ -17,7 +17,7 @@ import CoreBluetooth
 #if MO_TESTS
 /// BLE 诊断：扫 K3 Pro 的 BLE 广播并枚举 GATT 服务/特征（--ble-keychron，仅测试包编入）
 final class KeychronBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
-    static let shared = KeychronBLE()
+    nonisolated(unsafe) static let shared = KeychronBLE()
     var central: CBCentralManager!
     var target: CBPeripheral?
     let found = NSMutableArray()

@@ -4,6 +4,7 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 enum V2191Tests {
     static func tests() {
         typealias T = MOTests

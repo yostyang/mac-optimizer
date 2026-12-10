@@ -180,13 +180,13 @@ enum ZoneTabSwitch {
     }
 }
 
-protocol ZoneWindowRaising: AnyObject {
+@MainActor protocol ZoneWindowRaising: AnyObject {
     /// 把已经打开的窗口提到前面。窗口不在了就返回 false。不得启动或退出应用。
     /// AXRaise 被接受不等于窗口已经压过别的应用。微信和 QQ 还要先激活那个已在运行的进程。
     func raise(id: UInt32) -> Bool
 }
 
-protocol ZoneAppActivating: AnyObject {
+@MainActor protocol ZoneAppActivating: AnyObject {
     /// 把已经在运行的应用带到前面。进程不在了返回 false。不得启动新进程，也不得退出。
     func activate(pid: pid_t) -> Bool
 }

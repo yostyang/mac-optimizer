@@ -361,6 +361,7 @@ enum AppZonePlanner {
     }
 }
 
+@MainActor
 enum AppZoneApply {
     static func apply(steps: [AppZonePlanner.Step], mover: WorkWindowMoving, raise: ((UInt32) -> Bool)? = nil) -> (moved: [WorkMoved], skipped: [AppZoneSkip], undo: [WorkUndoItem], lines: [String]) {
         var moved: [WorkMoved] = []

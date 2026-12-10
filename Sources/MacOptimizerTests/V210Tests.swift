@@ -25,6 +25,7 @@ final class FakeDragSource: DragWindowSource {
     func frame(of h: AnyObject) -> CGRect? { frameCalls += 1; return (h as? FakeWin)?.frame }
 }
 
+@MainActor
 enum V210 {
     typealias T = MOTests
     static func tests() {

@@ -21,7 +21,7 @@ extension View {
 /// 详情区里某块内容刚展开时，请求把它滚到滚动区顶部。macOS 的辅助功能树经常只包含滚动区里看得见的控件。
 struct PageAnchor: Equatable { var id: String; var token: Int }
 private struct PageAnchorKey: PreferenceKey {
-    static var defaultValue: PageAnchor? = nil
+    static let defaultValue: PageAnchor? = nil
     static func reduce(value: inout PageAnchor?, nextValue: () -> PageAnchor?) {
         if let next = nextValue() { value = next }
     }
@@ -74,6 +74,7 @@ extension PageScaffold where F == EmptyView {
 /// - 没有摘要标记：沿用旧规则，所有滚动区域都必须放得下。
 /// - 有摘要标记：摘要不能在滚动区域里、必须完整在可见范围内；超出的滚动区域必须整个位于摘要下方。
 /// - 任何情况下都不允许出现常驻（legacy）滚动条。
+@MainActor
 enum LayoutGate {
     struct Verdict { var problems: [String]; var summaries: Int; var scrolls: Int; var scrolledDetails: Int }
     static func evaluate(_ root: NSView) -> Verdict {
@@ -118,6 +119,7 @@ enum LayoutGate {
 
 
 // MARK: - 上下文动作（底栏按钮 + 分组的 ⌘K 列表）
+@MainActor
 enum ContextActions {
     static let pageGroup = "当前页面", quickGroup = "快捷操作", goGroup = "前往"
 

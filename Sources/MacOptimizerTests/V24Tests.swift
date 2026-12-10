@@ -90,8 +90,8 @@ extension MOTests {
 
         sec("2.4 采样器")
         let at = AppTraffic()
-        var reads = [a0, a1]
-        at.reader = { reads.removeFirst() }
+        let reads = LockedBox([a0, a1])
+        at.reader = { reads.withLock { $0.removeFirst() } }
         let oldH = TrafficHistory.shared; TrafficHistory.shared = TrafficHistory(dir: dir.appendingPathComponent("sampler"))
         defer { TrafficHistory.shared = oldH }
         at.tick(); check(at.sampleCount == 0, "第一次只建立基线")
@@ -148,7 +148,7 @@ extension MOTests {
         check(!ip.contains(home + "/Library/Containers/\(bid)"), "白名单路径不列入")
         check(items.allSatisfy { $0.size > 0 }, "预览显示每项大小")
         let u = Uninstaller(); u.home = home; u.whitelist = { [] }; u.logURL = dir.appendingPathComponent("ulog.json"); u.records = []   // 用干净的临时日志，不受本机真实卸载记录影响
-        u.moveToTrash = { url in let dst = URL(fileURLWithPath: trash).appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent); try fm.moveItem(at: url, to: dst); return dst }
+        u.moveToTrash = { url in let dst = URL(fileURLWithPath: trash).appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent); try FileManager.default.moveItem(at: url, to: dst); return dst }
         var running = true; u.isRunning = { _ in running }
         u.appPath = apps + "/DemoApp.app"; u.appName = "DemoApp"; u.bundleID = bid; u.items = items
         u.trashSelected(); settle(0.2)

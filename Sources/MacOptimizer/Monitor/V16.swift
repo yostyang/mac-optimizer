@@ -35,14 +35,16 @@ enum ProcDescribe {
 
 /// 进程可执行文件路径（读不到的是其他用户/系统的进程）
 enum PidPath {
-    private static var cache: [Int32: String] = [:]
+    private static let cache = LockedBox<[Int32: String]>([:])
     static func path(_ pid: Int32) -> String {
-        if let c = cache[pid] { return c }
+        if let c = cache.withLock({ $0[pid] }) { return c }
         var buf = [CChar](repeating: 0, count: 4096)
         let n = proc_pidpath(pid, &buf, UInt32(buf.count))
         let s = n > 0 ? String(cString: buf) : ""
-        if cache.count > 300 { cache = [:] }
-        cache[pid] = s
+        cache.withLock { c in
+            if c.count > 300 { c = [:] }
+            c[pid] = s
+        }
         return s
     }
 }
@@ -195,6 +197,7 @@ enum Diagnosis {
 }
 
 // MARK: - 处理按钮（都要用户点击；退出走正常退出并先确认）
+@MainActor
 enum FixRunner {
     static var confirm: (_ title: String, _ info: String, _ button: String) -> Bool = { t, i, b in
         let a = NSAlert(); a.messageText = t; a.informativeText = i
@@ -228,6 +231,7 @@ enum FixRunner {
 }
 
 /// 菜单栏面板「高占用进程」每一行的处理方式
+@MainActor
 enum ProcActions {
     static var override: ((ProcInfo) -> Fix)?   // 截图用
     static func fix(for p: ProcInfo) -> Fix {
@@ -261,6 +265,7 @@ struct IOPMSleepAssertion: SleepAssertion {
 }
 
 /// 启动时恢复用户保存的常亮与接显示器模式（含 --background 启动）
+@MainActor
 enum LaunchRestore {
     static func run(keepAwake: KeepAwake, dock: DockMode) {
         keepAwake.restore()
@@ -268,6 +273,7 @@ enum LaunchRestore {
         dock.evaluate()
     }
 }
+@MainActor
 final class DockMode: ObservableObject {
     static var shared = DockMode()
     static let key = "dockMode.enabled"
@@ -278,8 +284,8 @@ final class DockMode: ObservableObject {
     @Published private(set) var active = false
     var defaults: UserDefaults
     var assertion: SleepAssertion = IOPMSleepAssertion()
-    var readPower: () -> Bool = DockMode.systemOnAC
-    var readExternal: () -> Bool = DockMode.systemHasExternal
+    var readPower: @MainActor () -> Bool = DockMode.systemOnAC
+    var readExternal: @MainActor () -> Bool = DockMode.systemHasExternal
     var observe = true                     // 测试实例不挂系统通知
     private(set) var screensAsleep = false
     private var id: UInt32 = 0
@@ -297,19 +303,19 @@ final class DockMode: ObservableObject {
     /// 只在开启时监听显示器/电源变化，关闭状态不占资源
     func start() {
         guard obs.isEmpty else { return }
-        obs.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.evaluate() })
+        obs.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor [weak self] in self?.evaluate() } })
         let wc = NSWorkspace.shared.notificationCenter
-        obs.append(wc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.screens(asleep: true) })
-        obs.append(wc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.screens(asleep: false) })
-        obs.append(wc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.evaluate() })
+        obs.append(wc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor [weak self] in self?.screens(asleep: true) } })
+        obs.append(wc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor [weak self] in self?.screens(asleep: false) } })
+        obs.append(wc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor [weak self] in self?.evaluate() } })
         // 充电上限用「断开电源」实现时，要靠充电助手的状态判断是否插着电
-        chargeSub = ChargeClient.shared.$st.receive(on: RunLoop.main).sink { [weak self] _ in DispatchQueue.main.async { self?.evaluate() } }
+        chargeSub = ChargeClient.shared.$st.receive(on: RunLoop.main).sink { [weak self] _ in onMainActor { self?.evaluate() } }
         ChargeClient.shared.refresh()
         let ctx = Unmanaged.passUnretained(self).toOpaque()
         if let src = IOPSNotificationCreateRunLoopSource({ c in
             guard let c else { return }
             let me = Unmanaged<DockMode>.fromOpaque(c).takeUnretainedValue()
-            DispatchQueue.main.async { me.evaluate() }
+            onMainActor { me.evaluate() }
         }, ctx)?.takeRetainedValue() {
             CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes); psSource = src
         }

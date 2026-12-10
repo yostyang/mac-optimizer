@@ -21,12 +21,12 @@ HHELPER=$(find Sources -name 'ChargeHelper.swift' -type f | head -1)
 HSRC="$HCORE $HDNS $HHELPER"
 if [ -n "$DEV_FAST" ]; then
   HOST_ARCH=$(uname -m)
-  swiftc $SWIFTFLAGS -Onone -parse-as-library -swift-version 5 -target "${HOST_ARCH}-apple-macos13" $SRC -o MacOptimizer
+  swiftc $SWIFTFLAGS -Onone -parse-as-library -swift-version 5 -strict-concurrency=complete -target "${HOST_ARCH}-apple-macos13" $SRC -o MacOptimizer
   NODMG=1
 else
   # 两个架构并行编译；任一失败即停止
-  swiftc $SWIFTFLAGS -O -parse-as-library -swift-version 5 -target arm64-apple-macos13 $SRC -o mo_arm & PA=$!
-  swiftc $SWIFTFLAGS -O -parse-as-library -swift-version 5 -target x86_64-apple-macos13 $SRC -o mo_x86 & PX=$!
+  swiftc $SWIFTFLAGS -O -parse-as-library -swift-version 5 -strict-concurrency=complete -target arm64-apple-macos13 $SRC -o mo_arm & PA=$!
+  swiftc $SWIFTFLAGS -O -parse-as-library -swift-version 5 -strict-concurrency=complete -target x86_64-apple-macos13 $SRC -o mo_x86 & PX=$!
   wait $PA; wait $PX
   lipo -create mo_arm mo_x86 -output MacOptimizer
 fi

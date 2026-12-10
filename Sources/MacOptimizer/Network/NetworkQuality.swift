@@ -56,6 +56,7 @@ enum ReachClassify {
         return inet_pton(AF_INET, t, &a4) == 1 || inet_pton(AF_INET6, t, &a6) == 1
     }
 }
+@MainActor
 final class NetCard: ObservableObject {
     static var shared = NetCard()
     @Published var wifi: WiFiState?
@@ -74,28 +75,37 @@ final class NetCard: ObservableObject {
         running = true; chatGPT = .checking
         DispatchQueue.global(qos: .utility).async {
             let w = WiFiRead.system()
-            DispatchQueue.main.async { self.wifi = w }
+            onMainActor { self.wifi = w }
         }
         let g = DispatchGroup()
-        var ip: String?, note = "读不到"
+        let ipBox = LockedBox<(String?, String)>((nil, "读不到"))
+        let urlSession = session
         g.enter()
-        fetchIP(["https://api.ipify.org", "https://4.ipw.cn"]) { v, src in ip = v; note = v == nil ? "读不到（两个查询服务都没有返回）" : "来源 \(src)"; g.leave() }
-        var reach: Reach = .unknown
+        Self.fetchIP(session: urlSession, ["https://api.ipify.org", "https://4.ipw.cn"]) { v, src in
+            ipBox.value = (v, v == nil ? "读不到（两个查询服务都没有返回）" : "来源 \(src)")
+            g.leave()
+        }
+        let reachBox = LockedBox<Reach>(.unknown)
         g.enter()
         var req = URLRequest(url: URL(string: "https://chatgpt.com/")!, timeoutInterval: 8); req.httpMethod = "HEAD"
         let t0 = Date()
-        session.dataTask(with: req) { _, resp, err in
-            reach = ReachClassify.classify(status: (resp as? HTTPURLResponse)?.statusCode, error: err, ms: Int(Date().timeIntervalSince(t0) * 1000)); g.leave()
+        urlSession.dataTask(with: req) { _, resp, err in
+            reachBox.value = ReachClassify.classify(status: (resp as? HTTPURLResponse)?.statusCode, error: err, ms: Int(Date().timeIntervalSince(t0) * 1000))
+            g.leave()
         }.resume()
         g.notify(queue: .main) {
-            self.publicIP = ip; self.ipNote = note; self.chatGPT = reach; self.updated = Date(); self.running = false
+            let (ip, note) = ipBox.value
+            let reach = reachBox.value
+            MainActor.assumeIsolated {
+                self.publicIP = ip; self.ipNote = note; self.chatGPT = reach; self.updated = Date(); self.running = false
+            }
         }
     }
-    private func fetchIP(_ urls: [String], done: @escaping (String?, String) -> Void) {
+    nonisolated private static func fetchIP(session: URLSession, _ urls: [String], done: @escaping @Sendable (String?, String) -> Void) {
         guard let u = urls.first, let url = URL(string: u) else { done(nil, ""); return }
         session.dataTask(with: url) { d, _, _ in
             if let d, let s = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), ReachClassify.validIP(s) { done(s, url.host ?? u) }
-            else { self.fetchIP(Array(urls.dropFirst()), done: done) }
+            else { Self.fetchIP(session: session, Array(urls.dropFirst()), done: done) }
         }.resume()
     }
 }
@@ -153,6 +163,7 @@ enum NQParse {
         return s
     }
 }
+@MainActor
 final class SpeedTest24: ObservableObject {
     static var shared = SpeedTest24()
     enum Phase: Equatable { case idle, running, done, failed }
@@ -172,42 +183,47 @@ final class SpeedTest24: ObservableObject {
         cancelled = false
         down = []; up = []; result = nil; elapsed = 0; phase = .running
         let iface = TunDetect.primaryInterface()
-        var last = IfCounters.read()[iface]; var lastT = Date(); let t0 = Date()
+        let sampleBox = LockedBox<((UInt64, UInt64)?, Date)>((IfCounters.read()[iface], Date()))
+        let t0 = Date()
         timer = Timer.scheduledTimer(withTimeInterval: Self.sampleInterval, repeats: true) { [weak self] _ in
-            guard let self else { return }
             let now = Date(), c = IfCounters.read()[iface]
-            if let a = c, let b = last, let di = IfCounters.delta(a.0, b.0), let du = IfCounters.delta(a.1, b.1) {
-                let s = now.timeIntervalSince(lastT)
-                self.down.append(Double(di) * 8 / s / 1e6); self.up.append(Double(du) * 8 / s / 1e6)
+            let prev = sampleBox.withLock { state -> ((UInt64, UInt64)?, Date) in
+                let old = state; state = (c, now); return old
             }
-            last = c; lastT = now; self.elapsed = now.timeIntervalSince(t0)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let a = c, let b = prev.0, let di = IfCounters.delta(a.0, b.0), let du = IfCounters.delta(a.1, b.1) {
+                    let s = now.timeIntervalSince(prev.1)
+                    self.down.append(Double(di) * 8 / s / 1e6); self.up.append(Double(du) * 8 / s / 1e6)
+                }
+                self.elapsed = now.timeIntervalSince(t0)
+            }
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/networkQuality")
         p.arguments = ["-s", "-c", "-M", "\(Self.maxRuntime)"]
         let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-        let readLock = NSLock()
-        var buffer = Data()
+        let bufferBox = LockedBox(Data())
         let reader = pipe.fileHandleForReading
         reader.readabilityHandler = { handle in
             let chunk = handle.availableData
             if chunk.isEmpty { handle.readabilityHandler = nil; return }
-            readLock.lock()
-            let remaining = max(0, ProcessRunner.outputLimit - buffer.count)
-            if remaining > 0 { buffer.append(chunk.prefix(remaining)) }
-            readLock.unlock()
+            bufferBox.withLock { buf in
+                let remaining = max(0, ProcessRunner.outputLimit - buf.count)
+                if remaining > 0 { buf.append(chunk.prefix(remaining)) }
+            }
         }
         p.terminationHandler = { [weak self] _ in
             reader.readabilityHandler = nil
             let tail = reader.readDataToEndOfFile()
             try? reader.close()
-            readLock.lock()
-            let remaining = max(0, ProcessRunner.outputLimit - buffer.count)
-            if remaining > 0, !tail.isEmpty { buffer.append(tail.prefix(remaining)) }
-            let data = buffer
-            readLock.unlock()
+            let data = bufferBox.withLock { buf -> Data in
+                let remaining = max(0, ProcessRunner.outputLimit - buf.count)
+                if remaining > 0, !tail.isEmpty { buf.append(tail.prefix(remaining)) }
+                return buf
+            }
             let r = NQParse.parse(data)
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 guard let self, !self.cancelled else { return }
                 self.finish(r)
             }

@@ -18,6 +18,7 @@ struct FooterObject {
     var verify: () -> String? = { nil }
 }
 
+@MainActor
 final class FooterContext: ObservableObject {
     static let shared = FooterContext()
     @Published private(set) var object: FooterObject?
@@ -38,9 +39,10 @@ final class FooterContext: ObservableObject {
     func runPrimary(_ page: Page) {
         guard let o = current(page), let p = o.primary, busyID != o.id else { return }
         if let why = o.verify() { clear(page: page, note: why); return }
-        busyID = o.id; note = ""
+        let id = o.id
+        busyID = id; note = ""
         p.run()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if self.busyID == o.id { self.busyID = nil } }
+        onMainActor(after: 0.6) { if self.busyID == id { self.busyID = nil } }
     }
     /// ⌘K：选中对象的全部操作 + 当前页面与快捷操作（页面动作仍可从这里找到）
     func actionItem(_ page: Page) -> CmdItem? {

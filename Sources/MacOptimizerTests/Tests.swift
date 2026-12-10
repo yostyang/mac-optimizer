@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import ServiceManagement
 
+@MainActor
 enum MOTests {
     static var active = false
     static var ciSubset = false   // --selftest-ci：跳过依赖真机硬件的段，给 CI 用
@@ -180,6 +181,7 @@ enum MOTests {
         V2194Tests.tests()
         V2195Tests.tests()
         V220Tests.tests()
+        V222Tests.tests()
         sec("持久化")
         let d = UserDefaults(suiteName: "mo-selftest")!; d.removePersistentDomain(forName: "mo-selftest")
         var bs = BatterySettings(); bs.alertsOn = true; bs.lowThresholds = [3, 20, 80]; bs.sounds["low"] = "Funk"; bs.save(d)
@@ -343,25 +345,29 @@ enum MOTests {
         EnergyTracker.fileURL = URL(fileURLWithPath: out).appendingPathComponent("energy-test.json")
         try? FileManager.default.removeItem(at: EnergyTracker.fileURL)
         BatteryAlerts.shared.sink = { print("  · 提醒（测试通道）：\($0.text.0)") }
+        let backupBox = LockedBox(backup)
+        let suiteBox = LockedBox(suite)
         // 用 Timer（而不是主队列 block）启动，嵌套 RunLoop 才能继续处理主队列上的采样回调
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: false) { _ in
-            let mon = Monitor.shared
-            mon.start()
-            EnergyTracker.shared.start(interval: 1)
-            if snap {
-                let gi = args.firstIndex(of: "--goldens"); let gd = gi.flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil }
-                if let gd { try? FileManager.default.createDirectory(atPath: gd, withIntermediateDirectories: true) }
-                snapshots(out, w, goldens: gd, approve: args.contains("--approve"))
-                ContrastCheck.writeReport(out)
-                let c = ContrastCheck.counts(ContrastCheck.cases)
-                check(c.failed == 0 && c.unverified == 0 && c.passed > 0, "对比度验收汇总", ContrastCheck.summaryLine())
-                print(ContrastCheck.summaryLine())
-            } else { uiChecks(w) }
-            EnergyTracker.shared.stop()
-            for (k, v) in zip(keys, backup) { if let v { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) } }
-            suite.removePersistentDomain(forName: "mo-uitest")
-            print((snap ? "snapshot" : "uitest") + ": \(pass) 通过, \(fail) 失败")
-            exit(fail == 0 ? 0 : 1)
+            MainActor.assumeIsolated {
+                let mon = Monitor.shared
+                mon.start()
+                EnergyTracker.shared.start(interval: 1)
+                if snap {
+                    let gi = args.firstIndex(of: "--goldens"); let gd = gi.flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil }
+                    if let gd { try? FileManager.default.createDirectory(atPath: gd, withIntermediateDirectories: true) }
+                    snapshots(out, w, goldens: gd, approve: args.contains("--approve"))
+                    ContrastCheck.writeReport(out)
+                    let c = ContrastCheck.counts(ContrastCheck.cases)
+                    check(c.failed == 0 && c.unverified == 0 && c.passed > 0, "对比度验收汇总", ContrastCheck.summaryLine())
+                    print(ContrastCheck.summaryLine())
+                } else { uiChecks(w) }
+                EnergyTracker.shared.stop()
+                for (k, v) in zip(keys, backupBox.value) { if let v { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) } }
+                suiteBox.value.removePersistentDomain(forName: "mo-uitest")
+                print((snap ? "snapshot" : "uitest") + ": \(pass) 通过, \(fail) 失败")
+                exit(fail == 0 ? 0 : 1)
+            }
         }
     }
 

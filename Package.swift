@@ -12,7 +12,10 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "MacOptimizer",
-            path: "Sources/MacOptimizer"
+            path: "Sources/MacOptimizer",
+            swiftSettings: [
+                .unsafeFlags(["-strict-concurrency=complete"]),
+            ]
         ),
     ]
 )

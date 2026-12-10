@@ -1,5 +1,5 @@
 import AppKit
-import ColorSync
+@preconcurrency import ColorSync
 import CoreGraphics
 
 struct DisplayProfile: Identifiable, Equatable {

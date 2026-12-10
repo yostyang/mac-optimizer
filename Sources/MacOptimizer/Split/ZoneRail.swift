@@ -4,6 +4,7 @@
 // 图标顺序按第一次看见的先后，后来的窗口加在末尾，不跟着前后关系重排。
 import AppKit
 
+@MainActor
 enum DockAutoHide {
     /// 测试可强制「程序坞自动隐藏在左边」。不写系统设置。
     static var leftOverride: Bool?
@@ -14,6 +15,7 @@ enum DockAutoHide {
     }
 }
 
+@MainActor
 enum ZoneAppIcon {
     private static var cache: [String: NSImage] = [:]
     private static let maxEntries = 128

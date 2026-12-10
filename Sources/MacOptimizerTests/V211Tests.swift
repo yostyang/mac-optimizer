@@ -61,6 +61,7 @@ struct TrioGallery: View {
     }
 }
 
+@MainActor
 enum V211 {
     typealias T = MOTests
     static func tests() {

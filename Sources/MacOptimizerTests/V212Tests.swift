@@ -2,6 +2,7 @@
 import SwiftUI
 import AppKit
 
+@MainActor
 enum V212 {
     typealias T = MOTests
     /// 在指定外观下把颜色解析成 sRGB；带透明度的前景按 alpha 合成到背景上（与屏幕上实际看到的一致）

@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 import Combine
-import UserNotifications
+@preconcurrency import UserNotifications
 
 struct Proc { var pid: Int32 = 0; let cpu: Double; let rss: Double; let comm: String
     var name: String { (comm as NSString).lastPathComponent } }
@@ -96,6 +96,7 @@ enum Sys {
     static let vmName = "com.apple.Virtualization.VirtualMachine"
 }
 
+@MainActor
 final class Model: ObservableObject {
     enum Phase { case idle, scanning, done, fixing }
     @Published var phase: Phase = .idle
@@ -109,6 +110,7 @@ final class Model: ObservableObject {
     func scan(keepLog: Bool = false) {
         if !keepLog { log = [] }
         phase = .scanning
+        let rules = DiagnosticRules.current
         DispatchQueue.global().async {
             let ps = Sys.procs()
             let apps = Sys.appUsage(ps)
@@ -123,7 +125,6 @@ final class Model: ObservableObject {
             let sp = Sys.cpu(["corespotlightd", "helpd", "mds_stores"], ps)
             if sp > 40 { pen += 15; iss.append(Issue(title: "Spotlight 索引卡住", detail: "占用 \(Int(sp))% CPU，重启它不会丢任何数据", action: Sys.restartSpotlight, on: true, verify: { ps.filter { ["corespotlightd", "helpd", "mds_stores"].contains($0.name) }.allSatisfy { !OperationCheck.processExists($0.pid) } })) }
 
-            let rules = DiagnosticRules.current
             let vm = ps.filter { $0.name == Sys.vmName }
             if !vm.isEmpty {
                 let c = vm.reduce(0) { $0 + $1.cpu }, g = vm.reduce(0) { $0 + $1.rss } / 1048576
@@ -158,8 +159,10 @@ final class Model: ObservableObject {
             var memory = Snapshot(); Readers.memory(into: &memory)
             let s = String(format: "开机 %d 天 · 负载 %.1f · 内存压力：%@", days, load, Fmt.pressure(memory.memPressure).0)
             let v = Diagnosis.make(Diagnosis.input(ps, memFreePct: memFree, load: load))
-            DispatchQueue.main.async {
-                self.issues = iss; self.score = max(0, 100 - pen); self.summary = s; self.verdict = v; self.phase = .done
+            let finalIssuesBox = LockedBox(iss)
+            let finalScore = max(0, 100 - pen)
+            onMainActor {
+                self.issues = finalIssuesBox.value; self.score = finalScore; self.summary = s; self.verdict = v; self.phase = .done
             }
         }
     }
@@ -177,24 +180,32 @@ final class Model: ObservableObject {
         let selected = issues.filter { $0.on && $0.action != nil }
         guard !selected.isEmpty, FixRunner.confirm("处理选中的 \(selected.count) 项？", selected.map(\.title).joined(separator: "、") + "。应用只会正常退出，未保存内容可能阻止退出。", "处理") else { return }
         phase = .fixing; log = []
-        func next(_ index: Int) {
-            guard index < selected.count else { self.scan(keepLog: true); return }
-            let issue = selected[index]
-            DispatchQueue.global(qos: .userInitiated).async {
-                issue.action?()
-                DispatchQueue.main.async {
-                    guard let verify = issue.verify else {
-                        self.log.append("已发起：" + issue.title + "，请手动核对结果"); next(index + 1); return
-                    }
-                    OperationCheck.wait(timeout: self.verificationTimeout, until: verify) { done in
-                        self.log.append(OperationCheck.message(title: issue.title, verified: done))
-                        if done { CleanStats.shared.addOptimized(1) }
-                        next(index + 1)
-                    }
+        runNextFix(selected, index: 0)
+    }
+
+    private func runNextFix(_ selected: [Issue], index: Int) {
+        guard index < selected.count else { scan(keepLog: true); return }
+        let issue = selected[index]
+        let title = issue.title
+        let actionBox = LockedBox(issue.action)
+        let verifyBox = LockedBox(issue.verify)
+        let selectedBox = LockedBox(selected)
+        DispatchQueue.global(qos: .userInitiated).async {
+            actionBox.value?()
+            onMainActor {
+                guard let verify = verifyBox.value else {
+                    self.log.append("已发起：" + title + "，请手动核对结果")
+                    self.runNextFix(selectedBox.value, index: index + 1)
+                    return
+                }
+                let checkBox = LockedBox(verify)
+                OperationCheck.wait(timeout: self.verificationTimeout, until: { checkBox.value() }) { done in
+                    self.log.append(OperationCheck.message(title: title, verified: done))
+                    if done { CleanStats.shared.addOptimized(1) }
+                    self.runNextFix(selectedBox.value, index: index + 1)
                 }
             }
         }
-        next(0)
     }
 
 }
@@ -574,8 +585,9 @@ struct ToolPage: View {
     func reload() {
         let id = feature.id
         DispatchQueue.global().async {
-            let r = Loaders.rows(id)
-            DispatchQueue.main.async {
+            let box = LockedBox(Loaders.rows(id))
+            onMainActor {
+                let r = box.value
                 rows = r; loading = false; loadedAt = Date()
                 if let k = selKey, !r.contains(where: { $0.stableKey == k }) {
                     let name = FooterContext.shared.current(page)?.name ?? "选中的项"
@@ -594,7 +606,7 @@ struct ToolPage: View {
 /// 页面容器：默认尺寸和最小尺寸下内容都能完整放下（由测试保证），极端情况下才滚动且不显示滚动条
 /// v2.0 滚动渐隐：只有内容高于视口时，才在顶部/底部加渐隐（放得下的页不加）；渐隐是覆盖层，不进滚动文档，不影响 fits 检查。
 struct PageScrollContentHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+    static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 struct PageScroll<C: View>: View {
@@ -629,12 +641,21 @@ enum Layout {
         return NSSize(width: max(min(idealSize.width, vf.width - 40), min(minSize.width, vf.width)), height: max(min(idealSize.height, vf.height - 40), min(minSize.height, vf.height)))
     }
 }
-final class Nav: ObservableObject { static let shared = Nav(); @Published var sel: Page = .overview; @Published var netTab = 0 }
+@MainActor final class Nav: ObservableObject { static let shared = Nav(); @Published var sel: Page = .overview; @Published var netTab = 0 }
 struct RootView: View {
     @StateObject private var m = Model()
-    @ObservedObject var mon = Monitor.shared
-    @ObservedObject var nav = Nav.shared
-    @ObservedObject var shell = Shell.shared
+    @ObservedObject var mon: Monitor
+    @ObservedObject var nav: Nav
+    @ObservedObject var shell: Shell
+    private let env: AppEnvironment
+
+    init(env: AppEnvironment = .live) {
+        self.env = env
+        self.mon = env.monitor
+        self.nav = env.nav
+        self.shell = env.shell
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             Sidebar(sel: $nav.sel)
@@ -651,6 +672,7 @@ struct RootView: View {
                 BottomBar()
             }
         }
+        .environmentObject(env)
         .background(Vibrancy(material: .underWindowBackground, solid: DS.window))
         .overlay(alignment: .bottom) { ToastHost() }
         .overlay { if shell.actionsFor != nil { ActionPanel() } }
@@ -680,6 +702,7 @@ struct RootView: View {
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -755,7 +778,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         mon.alertsEnabled = V19Store.shared.settings.alertsOn
         mon.start()
         AppTraffic.shared.start()
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in AppTraffic.shared.flush() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in onMainActor { AppTraffic.shared.flush() } }
         DisplayManager.shared.startIfNeeded(); ScreenTime.shared.start(); BTBattery.shared.start()
         StatusBar.shared.setup()
         // 真机性能测量可保持面板打开；采样与日常启动完全相同，测量脚本负责退出。
@@ -768,15 +791,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if args.contains("--open-panel"), let b = StatusBar.shared.item?.button { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { StatusBar.shared.show(from: b) } }
     }
     var subs: Set<AnyCancellable> = []
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list])
     }
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                                withCompletionHandler completionHandler: @escaping () -> Void) {
-        DispatchQueue.main.async {
-            if let page = Page.notificationPage(response.notification.request.content.userInfo["page"]), [Page.monitor, .clean, .battery].contains(page) { Nav.shared.sel = page }
-            self.showMain(); completionHandler()
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let targetPage = Page.notificationPage(response.notification.request.content.userInfo["page"])
+        let doneBox = LockedBox(completionHandler)
+        onMainActor {
+            if let page = targetPage, [Page.monitor, .clean, .battery].contains(page) { Nav.shared.sel = page }
+            self.showMain(); doneBox.value()
         }
     }
     func showMain() {

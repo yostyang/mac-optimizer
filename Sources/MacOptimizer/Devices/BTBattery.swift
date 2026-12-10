@@ -2,7 +2,7 @@
 // 1) IORegistry BatteryPercent（Apple 妙控等） 2) system_profiler 的 AirPods 电量 3) CoreBluetooth 标准电量服务 0x180F（Logitech MX 等 BLE 设备）
 // 每 5 分钟刷新一次（容差 1 分钟），打开页面/面板时立即刷新；不做持续扫描，不连接未连接的设备
 import Foundation
-import CoreBluetooth
+@preconcurrency import CoreBluetooth
 import UserNotifications
 import IOBluetooth
 
@@ -90,7 +90,7 @@ protocol BTSource: AnyObject {
     func keychron() -> [KeychronReading]
     func keychronAccess() -> KeychronHID.Access
     func ioreg() -> [String: Int]                     // 名称 → 电量
-    func gatt(_ done: @escaping ([String: Int], String?) -> Void)   // CoreBluetooth：名称 → 电量；第二个值 = 不可用原因
+    func gatt(_ done: @escaping @Sendable ([String: Int], String?) -> Void)   // CoreBluetooth：名称 → 电量；第二个值 = 不可用原因
 }
 
 extension BTSource {
@@ -152,7 +152,7 @@ final class RealBTSource: NSObject, BTSource, CBCentralManagerDelegate, CBPeriph
     func ioreg() -> [String: Int] { Dictionary(Readers.devices().map { ($0.name, $0.percent) }, uniquingKeysWith: { a, _ in a }) }
     func classic() -> [String: Int] {
         guard CBManager.authorization != .denied && CBManager.authorization != .restricted else { return [:] }
-        guard CBManager.authorization != .notDetermined || BTBattery.shared.userAsked else { return [:] }
+        guard CBManager.authorization != .notDetermined || BTBattery.userAskedFlag.value else { return [:] }
         guard let executable = Bundle.main.executableURL else { return [:] }
         let result = ProcessRunner.run(executable.path, ["--read-classic-batteries"], timeout: 5)
         guard result.succeeded else { return [:] }
@@ -174,21 +174,24 @@ final class RealBTSource: NSObject, BTSource, CBCentralManagerDelegate, CBPeriph
     private var cm: CBCentralManager?
     private var peers: [CBPeripheral] = []
     private var got: [String: Int] = [:]
-    private var waiting: [([String: Int], String?) -> Void] = []
+    private var waiting: [@Sendable ([String: Int], String?) -> Void] = []
     private var finish: DispatchWorkItem?
-    static let battery = CBUUID(string: "180F"), level = CBUUID(string: "2A19")
-    func gatt(_ done: @escaping ([String: Int], String?) -> Void) {
-        DispatchQueue.main.async {
+    static var battery: CBUUID { CBUUID(string: "180F") }
+    static var level: CBUUID { CBUUID(string: "2A19") }
+    func gatt(_ done: @escaping @Sendable ([String: Int], String?) -> Void) {
+        let selfBox = LockedBox(self)
+        onMainActor {
+            let me = selfBox.value
             switch CBManager.authorization {
             case .denied, .restricted: done([:], "没有蓝牙权限（系统设置 › 隐私与安全性 › 蓝牙）"); return
             case .notDetermined where !BTBattery.shared.userAsked: done([:], "打开电池页后会请求蓝牙权限"); return
             default: break
             }
-            self.waiting.append(done)
-            guard self.waiting.count == 1 else { return }
-            self.got = [:]
-            if let cm = self.cm, cm.state == .poweredOn { self.query(cm) } else if self.cm == nil { self.cm = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false]) }
-            let w = DispatchWorkItem { self.complete(nil) }; self.finish = w
+            me.waiting.append(done)
+            guard me.waiting.count == 1 else { return }
+            me.got = [:]
+            if let cm = me.cm, cm.state == .poweredOn { me.query(cm) } else if me.cm == nil { me.cm = CBCentralManager(delegate: me, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false]) }
+            let w = DispatchWorkItem { selfBox.value.complete(nil) }; me.finish = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: w)
         }
     }
@@ -230,6 +233,7 @@ struct BTSettings: Codable, Equatable {
     func save(_ d: UserDefaults = .standard) { d.set(try? JSONEncoder().encode(self), forKey: Self.key) }
 }
 
+@MainActor
 final class BTBattery: ObservableObject {
     static var shared = BTBattery()
     @Published var devices: [BTDevice] = []
@@ -244,7 +248,8 @@ final class BTBattery: ObservableObject {
         let c = UNMutableNotificationContent(); c.title = t; c.body = b
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "bt-\(t)", content: c, trigger: nil))
     }
-    var userAsked = UserDefaults.standard.bool(forKey: "bt.asked") { didSet { if persist { UserDefaults.standard.set(userAsked, forKey: "bt.asked") } } }
+    nonisolated static let userAskedFlag = AtomicFlag(UserDefaults.standard.bool(forKey: "bt.asked"))
+    var userAsked = UserDefaults.standard.bool(forKey: "bt.asked") { didSet { Self.userAskedFlag.value = userAsked; if persist { UserDefaults.standard.set(userAsked, forKey: "bt.asked") } } }
     private var alerted: Set<String> = []
     private var timer: Timer?
     static let interval: TimeInterval = 300
@@ -253,26 +258,29 @@ final class BTBattery: ObservableObject {
     func start() {
         guard timer == nil else { return }
         refresh()
-        let t = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in self?.refresh() }; t.tolerance = 60
+        let t = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in Task { @MainActor [weak self] in self?.refresh() } }; t.tolerance = 60
         RunLoop.main.add(t, forMode: .common); timer = t
     }
     func stop() { timer?.invalidate(); timer = nil }
     var running: Bool { timer != nil }
-    func refresh(done: (() -> Void)? = nil) {
+    func refresh(done: (@MainActor @Sendable () -> Void)? = nil) {
         guard !loading else { done?(); return }
         loading = true
-        let src = source
+        let srcBox = LockedBox(source)
         DispatchQueue.global(qos: .utility).async {
+            let src = srcBox.value
             let paired = src.paired(), io = src.ioreg(), classic = src.classic()
             let needGatt = paired.contains { $0.connected && $0.ble && $0.percent == nil && io[$0.name] == nil }
-            let finish: ([String: Int], String?) -> Void = { g, issue in
+            let finish: @Sendable ([String: Int], String?) -> Void = { g, issue in
                 var list = BTParse.merge(paired: paired, ioreg: io, gatt: g, gattIssue: issue, classic: classic)
                 // 只有存在读不到电量的 Keychron 键盘、且用户已授权时才去读 HID
                 if list.contains(where: KeychronHID.candidate) {
-                    let access = src.keychronAccess()
-                    list = BTParse.apply(hid: access == .granted ? src.keychron() : [], to: list, access: access)
+                    let s = srcBox.value
+                    let access = s.keychronAccess()
+                    list = BTParse.apply(hid: access == .granted ? s.keychron() : [], to: list, access: access)
                 }
-                DispatchQueue.main.async { let t = Date(); self.record(list, at: t); self.devices = list; self.updated = t; self.loading = false; self.checkAlerts(); done?() }
+                let finalList = list
+                onMainActor { let t = Date(); self.record(finalList, at: t); self.devices = finalList; self.updated = t; self.loading = false; self.checkAlerts(); done?() }
             }
             if needGatt { src.gatt(finish) } else { finish([:], nil) }
         }

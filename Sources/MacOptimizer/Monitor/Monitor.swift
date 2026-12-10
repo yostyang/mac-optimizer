@@ -73,7 +73,7 @@ enum Readers {
     }
 
     // CPU：host_processor_info 差值
-    private static var prevTicks: [UInt32] = []
+    private nonisolated(unsafe) static var prevTicks: [UInt32] = []
     static func cpuUsage() -> Double {
         var count: mach_msg_type_number_t = 0; var info: processor_info_array_t?; var n: natural_t = 0
         guard host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &n, &info, &count) == KERN_SUCCESS, let info else { return 0 }
@@ -97,7 +97,7 @@ enum Readers {
     static func memory(into s: inout Snapshot) {
         var st = vm_statistics64(); var cnt = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
         let r = withUnsafeMutablePointer(to: &st) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(cnt)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &cnt) } }
-        let page = Double(vm_kernel_page_size)
+        let page = Double(getpagesize())
         let total = Double(sysctlInt("hw.memsize") ?? 0)
         s.memTotalGB = total / 1_073_741_824
         if r == KERN_SUCCESS {
@@ -117,8 +117,8 @@ enum Readers {
     }
 
     // 网络
-    private static var prevNet: (UInt64, UInt64, Date, String)?
-    private static var ifaceNames: [String: String] = [:]
+    private nonisolated(unsafe) static var prevNet: (UInt64, UInt64, Date, String)?
+    private nonisolated(unsafe) static var ifaceNames: [String: String] = [:]
     static func network(into s: inout Snapshot) {
         let store = SCDynamicStoreCreate(nil, "MacOptimizer" as CFString, nil, nil)
         let g = store.flatMap { SCDynamicStoreCopyValue($0, "State:/Network/Global/IPv4" as CFString) } as? [String: Any]
@@ -175,8 +175,8 @@ enum Readers {
         return (util, cores)
     }
 
-    private static var previousBatteryAC: Bool?
-    private static var powerTransitionUntil = Date.distantPast
+    private nonisolated(unsafe) static var previousBatteryAC: Bool?
+    private nonisolated(unsafe) static var powerTransitionUntil = Date.distantPast
     // 电池
     static func battery(into s: inout Snapshot) {
         let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
@@ -262,10 +262,10 @@ enum Readers {
     }
 
     // 进程：proc_pidinfo 差值（只能读到当前用户的进程，系统进程无权限读取会被跳过）
-    private static var prevProc: [Int32: UInt64] = [:]
-    private static var prevProcTime: UInt64 = 0
+    private nonisolated(unsafe) static var prevProc: [Int32: UInt64] = [:]
+    private nonisolated(unsafe) static var prevProcTime: UInt64 = 0
     /// 名称缓存带进程启动时间：进程号被系统复用时不会沿用旧进程的名字
-    private static var procNames: [Int32: (start: Date?, name: String)] = [:]
+    private nonisolated(unsafe) static var procNames: [Int32: (start: Date?, name: String)] = [:]
     private static let timebase: Double = { var t = mach_timebase_info(); mach_timebase_info(&t); return Double(t.numer) / Double(t.denom) }()
     static func topProcesses(limit: Int = 5) -> [ProcInfo] {
         let n = proc_listallpids(nil, 0); guard n > 0 else { return [] }
@@ -310,7 +310,7 @@ enum Readers {
 }
 
 // MARK: - SMC（只读：温度和风扇转速；不需要管理员权限）
-final class SMC {
+final class SMC: @unchecked Sendable {
     struct KI { var size: UInt32 = 0; var type: UInt32 = 0; var attr: UInt8 = 0; var p1: UInt8 = 0; var p2: UInt8 = 0; var p3: UInt8 = 0 }
     struct KeyData {
         var key: UInt32 = 0
@@ -391,16 +391,16 @@ enum HIDTemp {
     typealias CopyPropF = @convention(c) (AnyObject, CFString) -> Unmanaged<CFTypeRef>?
     typealias CopyEvF = @convention(c) (AnyObject, Int64, Int32, Int64) -> Unmanaged<AnyObject>?
     typealias GetFloatF = @convention(c) (AnyObject, Int32) -> Double
-    private static let h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW)
+    private nonisolated(unsafe) static let h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW)
     private static func sym<T>(_ n: String) -> T? { dlsym(h, n).map { unsafeBitCast($0, to: T.self) } }
-    private static var services: [AnyObject]? = {
+    private nonisolated(unsafe) static var services: [AnyObject]? = {
         guard let create: CreateF = sym("IOHIDEventSystemClientCreate"), let setm: SetMatchF = sym("IOHIDEventSystemClientSetMatching"),
               let copys: CopySvcF = sym("IOHIDEventSystemClientCopyServices"), let c = create(kCFAllocatorDefault)?.takeRetainedValue() else { return nil }
         _ = setm(c, ["PrimaryUsagePage": 0xff00, "PrimaryUsage": 5] as CFDictionary)
         client = c
         return copys(c)?.takeRetainedValue() as? [AnyObject]
     }()
-    private static var client: AnyObject?
+    private nonisolated(unsafe) static var client: AnyObject?
     static func cpuDie() -> Double? { read { $0.contains("tdie") }.max() }
     static func batteryTemp() -> Double? { let v = read { $0.contains("gas gauge battery") }; return v.isEmpty ? nil : v.reduce(0, +) / Double(v.count) }
     static func read(_ match: (String) -> Bool) -> [Double] {
@@ -415,6 +415,7 @@ enum HIDTemp {
 }
 
 // MARK: - 采样调度
+@MainActor
 final class Monitor: ObservableObject {
     static let shared = Monitor()
     @Published private(set) var s = Snapshot()
@@ -433,7 +434,7 @@ final class Monitor: ObservableObject {
     var detail: Bool { panelOpen || (dashboardShown && mainWindowVisible()) }
     private var timer: DispatchSourceTimer?
     private let q = DispatchQueue(label: "monitor", qos: .utility)
-    private var tick = 0
+    private let tickBox = LockedBox(0)
     private var started = false
 
     func start() {
@@ -441,7 +442,8 @@ final class Monitor: ObservableObject {
         q.async {
             var x = Snapshot(); Readers.staticInfo(into: &x)
             _ = Readers.cpuUsage(); SMC.shared.enumerate()
-            DispatchQueue.main.async { var y = self.s; y.chip = x.chip; y.ramGB = x.ramGB; y.osVersion = x.osVersion; y.pCores = x.pCores; y.eCores = x.eCores; y.gpuCores = x.gpuCores; self.s = y; self.reschedule() }
+            let staticSnap = x
+            onMainActor { var y = self.s; y.chip = staticSnap.chip; y.ramGB = staticSnap.ramGB; y.osVersion = staticSnap.osVersion; y.pCores = staticSnap.pCores; y.eCores = staticSnap.eCores; y.gpuCores = staticSnap.gpuCores; self.s = y; self.reschedule() }
         }
     }
     /// 根据可见状态调整频率：面板/仪表盘可见 2 秒；只有菜单栏 5 秒；什么都不显示时停止
@@ -453,28 +455,27 @@ final class Monitor: ObservableObject {
         guard want > 0 else { return }
         let t = DispatchSource.makeTimerSource(queue: q)
         t.schedule(deadline: .now(), repeating: want, leeway: .milliseconds(Int(want * 200)))
-        t.setEventHandler { [weak self] in self?.sample() }
+        t.setEventHandler { [weak self] in onMainActor { self?.sample() } }
         timer = t; t.resume()
     }
-    func sampleNow(full: Bool = true) { q.async { self.sample(forceFull: full) } }
+    func sampleNow(full: Bool = true) { sample(forceFull: full) }
 
     private func sample(forceFull: Bool = false) {
         // 输入在主线程快照后再回 q 采样：两端都是 async，任何一端卡住都不会死锁
-        DispatchQueue.main.async {
-            let full = forceFull || self.detail
-            let wantNet = !full && BatteryAlerts.shared.settings.menuIndicator == "net"
-            let prev = self.s
-            let alerts = self.alertsEnabled
-            self.q.async { self.sampleBody(full: full, wantNet: wantNet, prev: prev, alerts: alerts) }
-        }
+        let full = forceFull || detail
+        let wantNet = !full && BatteryAlerts.shared.settings.menuIndicator == "net"
+        let prev = s
+        let alerts = alertsEnabled
+        let tb = tickBox
+        q.async { [weak self] in Self.sampleBody(full: full, wantNet: wantNet, prev: prev, alerts: alerts, tickBox: tb, target: self) }
     }
-    private func sampleBody(full: Bool, wantNet: Bool, prev: Snapshot, alerts: Bool) {
+    nonisolated private static func sampleBody(full: Bool, wantNet: Bool, prev: Snapshot, alerts: Bool, tickBox: LockedBox<Int>, target: Monitor?) {
         var x = prev
         x.cpu = Readers.cpuUsage()
         x.uptime = Readers.uptime()
         Readers.memory(into: &x)
         x.load = Readers.loadAvg()
-        tick += 1
+        let tick = tickBox.withLock { $0 += 1; return $0 }
         if full {
             let smc = SMC.shared
             if tick % 3 == 1 {   // 温度、风扇变化慢，每 3 次采样读一次 SMC
@@ -491,14 +492,16 @@ final class Monitor: ObservableObject {
         if !full && alerts && tick % 6 == 1 { Readers.disk(into: &x); Readers.battery(into: &x) }
         // 2.8 功率趋势：后台每 30 秒读一次电池（只读 IORegistry 一个对象，开销很小）；前台沿用每 10 秒
         else if !full && tick % 6 == 1 { Readers.battery(into: &x) }
+        let snap = x
         let full2 = full
-        DispatchQueue.main.async {
-            self.s = x
-            func push(_ a: inout [Double], _ v: Double) { a.append(v); if a.count > self.histLen { a.removeFirst(a.count - self.histLen) } }
-            push(&self.cpuHist, x.cpu)
-            if full2 { push(&self.gpuHist, x.gpu ?? 0); push(&self.upHist, x.upBps); push(&self.downHist, x.downBps) }
-            PowerHistory.shared.record(x)
-            self.onSample?(x)
+        onMainActor {
+            guard let target else { return }
+            target.s = snap
+            func push(_ a: inout [Double], _ v: Double) { a.append(v); if a.count > target.histLen { a.removeFirst(a.count - target.histLen) } }
+            push(&target.cpuHist, snap.cpu)
+            if full2 { push(&target.gpuHist, snap.gpu ?? 0); push(&target.upHist, snap.upBps); push(&target.downHist, snap.downBps) }
+            PowerHistory.shared.record(snap)
+            target.onSample?(snap)
         }
     }
     var onSample: ((Snapshot) -> Void)?
@@ -519,6 +522,7 @@ enum PowerAssertions {
     }
 }
 
+@MainActor
 final class KeepAwake: ObservableObject {
     static var shared = KeepAwake()
     static let key = "keepAwake.enabled"
@@ -552,25 +556,29 @@ enum Mic {
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &id) == noErr, id != 0 else { return nil }
         return id
     }
-    private static var muteAddr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+    private static var muteAddr: AudioObjectPropertyAddress { AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain) }
     static var available: Bool {
         guard let d = defaultInput() else { return false }
+        var addr = muteAddr
         var settable: DarwinBoolean = false
-        return AudioObjectHasProperty(d, &muteAddr) && AudioObjectIsPropertySettable(d, &muteAddr, &settable) == noErr && settable.boolValue
+        return AudioObjectHasProperty(d, &addr) && AudioObjectIsPropertySettable(d, &addr, &settable) == noErr && settable.boolValue
     }
     static var muted: Bool {
         guard let d = defaultInput() else { return false }
+        var addr = muteAddr
         var v: UInt32 = 0; var size = UInt32(4)
-        return AudioObjectGetPropertyData(d, &muteAddr, 0, nil, &size, &v) == noErr && v == 1
+        return AudioObjectGetPropertyData(d, &addr, 0, nil, &size, &v) == noErr && v == 1
     }
     @discardableResult static func setMuted(_ m: Bool) -> Bool {
         guard let d = defaultInput() else { return false }
+        var addr = muteAddr
         var v: UInt32 = m ? 1 : 0
-        return AudioObjectSetPropertyData(d, &muteAddr, 0, nil, 4, &v) == noErr
+        return AudioObjectSetPropertyData(d, &addr, 0, nil, 4, &v) == noErr
     }
 }
 
 // MARK: - 累计清理统计（持久化）
+@MainActor
 final class CleanStats: ObservableObject {
     static var shared = CleanStats(defaults: .standard)
     let d: UserDefaults
@@ -581,9 +589,9 @@ final class CleanStats: ObservableObject {
         d = defaults
         optimized = d.integer(forKey: "stats.optimized"); quitApps = d.integer(forKey: "stats.quitApps"); freedMB = d.double(forKey: "stats.freedMB")
     }
-    func addOptimized(_ n: Int) { DispatchQueue.main.async { self.optimized += n; self.d.set(self.optimized, forKey: "stats.optimized") } }
+    func addOptimized(_ n: Int) { onMainActor { self.optimized += n; self.d.set(self.optimized, forKey: "stats.optimized") } }
     func addQuit(memMB: Double) {
-        DispatchQueue.main.async {
+        onMainActor {
             self.quitApps += 1; self.freedMB += max(0, memMB)
             self.d.set(self.quitApps, forKey: "stats.quitApps"); self.d.set(self.freedMB, forKey: "stats.freedMB")
         }

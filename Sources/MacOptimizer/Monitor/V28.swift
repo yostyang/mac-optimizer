@@ -140,6 +140,7 @@ struct PowerSample: Equatable {
     }
 }
 
+@MainActor
 final class PowerHistory: ObservableObject {
     static var shared = PowerHistory()
     /// 两个样本间隔超过这个值视为断档（后台每 30 秒一次，前台每 10 秒一次）
@@ -388,6 +389,7 @@ extension DDCCaps {
 }
 
 /// 用户按显示器菜单（OSD）给硬件模式起的本机名称，按显示器身份 + VCP 码 + 值保存
+@MainActor
 final class DDCNames: ObservableObject {
     static var shared = DDCNames()
     let defaults: UserDefaults

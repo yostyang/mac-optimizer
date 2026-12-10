@@ -122,16 +122,22 @@ enum TrafficDedup {
 /// 进程归属：Helper 进程算到所在 App 名下
 enum ProcName {
     /// 带启动时间：进程号被复用时重新解析
-    private static var cache: [Int32: (start: Date?, name: String)] = [:]
+    private static let cache = LockedBox<[Int32: (start: Date?, name: String)]>([:])
     static func appName(pid: Int32, fallback: String) -> String {
         let start = startTime(pid)
-        if let c = cache[pid], c.start == start { return c.name }
+        if let hit = cache.withLock({ c -> String? in
+            if let entry = c[pid], entry.start == start { return entry.name }
+            return nil
+        }) { return hit }
         let p = PidPath.path(pid)
         var n = fallback.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
         if !p.isEmpty { let o = ProcDescribe.owner(path: p); if o.bundlePath != nil { n = o.name } }
         if let a = NSRunningApplication(processIdentifier: pid), a.activationPolicy == .regular, let ln = a.localizedName { n = ProcDescribe.short(ln) }
-        if cache.count > 500 { cache = [:] }
-        cache[pid] = (start, n); return n
+        cache.withLock { c in
+            if c.count > 500 { c = [:] }
+            c[pid] = (start, n)
+        }
+        return n
     }
     static func startTime(_ pid: Int32) -> Date? {
         var info = proc_bsdinfo()
@@ -181,6 +187,7 @@ enum TrafficRange: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var title: String { switch self { case .minute1: return "1 分钟"; case .hour1: return "1 小时"; case .day1: return "24 小时"; case .day7: return "7 天"; case .day30: return "30 天" } }
 }
+@MainActor
 final class TrafficHistory: ObservableObject {
     static var shared = TrafficHistory()
     @Published private(set) var minutes: [TMinute] = []
@@ -301,6 +308,7 @@ final class TrafficHistory: ObservableObject {
 }
 
 // MARK: - 后台采样器（默认每 60 秒一次；按应用面板打开时每 2 秒一次）
+@MainActor
 final class AppTraffic: ObservableObject {
     static var shared = AppTraffic()
     @Published private(set) var live: [AppBytes] = []          // 每秒字节（速率）
@@ -311,8 +319,12 @@ final class AppTraffic: ObservableObject {
     @Published private(set) var liveSeries: [(Double, Double)] = []
     @Published var enabled: Bool { didSet { UserDefaults.standard.set(enabled, forKey: "traffic.background"); reschedule() } }
     var history: TrafficHistory { TrafficHistory.shared }
-    var reader: () -> RawSample = AppTraffic.systemRead
-    private var prev: RawSample?
+    private let readerBox = LockedBox<@Sendable () -> RawSample>({ AppTraffic.systemRead() })
+    var reader: @Sendable () -> RawSample {
+        get { readerBox.value }
+        set { readerBox.value = newValue }
+    }
+    private let prevBox = LockedBox<RawSample?>(nil)
     private var liveViewers = 0
     private var timer: DispatchSourceTimer?
     private var interval: TimeInterval = 0
@@ -320,7 +332,7 @@ final class AppTraffic: ObservableObject {
     static let backgroundInterval: TimeInterval = 60, liveInterval: TimeInterval = 2
     private(set) var sampleCount = 0
     init() { enabled = UserDefaults.standard.object(forKey: "traffic.background") as? Bool ?? true }
-    static func systemRead() -> RawSample {
+    nonisolated static func systemRead() -> RawSample {
         let tun = TunDetect.system()
         let phys = NetTop.parse(NetTop.run("external"))
         let t = tun ? NetTop.parse(NetTop.run("undefined")) : [:]
@@ -328,41 +340,67 @@ final class AppTraffic: ObservableObject {
         return RawSample(phys: phys, tun: t, ifPhys: c.isEmpty ? nil : IfCounters.physicalTotal(c), tunOn: tun, at: Date())
     }
     func start() { reschedule() }
-    func addLiveViewer() { liveViewers += 1; reschedule(); if !MOTests.active { q.async { self.tick() } } }
+    func addLiveViewer() {
+        liveViewers += 1; reschedule()
+        if !MOTests.active {
+            let rBox = readerBox, pBox = prevBox
+            q.async { [weak self] in
+                Self.performTick(readerBox: rBox, prevBox: pBox, target: self)
+            }
+        }
+    }
     func removeLiveViewer() { liveViewers = max(0, liveViewers - 1); reschedule() }
     func reschedule() {
         if MOTests.active { timer?.cancel(); timer = nil; interval = 0; return }   // 测试里不跑真实采样，界面用注入数据
         let want: TimeInterval = liveViewers > 0 ? Self.liveInterval : (enabled ? Self.backgroundInterval : 0)
         if want == interval && (timer != nil || want == 0) { return }
         timer?.cancel(); timer = nil; interval = want
-        guard want > 0 else { prev = nil; return }
+        guard want > 0 else { prevBox.value = nil; return }
         let t = DispatchSource.makeTimerSource(queue: q)
-        t.schedule(deadline: .now() + (prev == nil ? 0 : want), repeating: want, leeway: .milliseconds(Int(want * 100)))
-        t.setEventHandler { [weak self] in self?.tick() }
+        t.schedule(deadline: .now() + (prevBox.value == nil ? 0 : want), repeating: want, leeway: .milliseconds(Int(want * 100)))
+        let rBox = readerBox, pBox = prevBox
+        t.setEventHandler { [weak self] in
+            Self.performTick(readerBox: rBox, prevBox: pBox, target: self)
+        }
         timer = t; t.resume()
     }
     /// 采样一次（在后台队列）；第一次只建立基线
+    nonisolated private static func performTick(readerBox: LockedBox<@Sendable () -> RawSample>, prevBox: LockedBox<RawSample?>, target: AppTraffic?) {
+        let cur = readerBox.value()
+        guard let p = prevBox.withLock({ old -> RawSample? in
+            let prev = old
+            old = cur
+            return prev
+        }) else { return }
+        let d = TrafficDiff.diff(prev: p, cur: cur)
+        let r = TrafficDedup.apps(d.procs, tun: d.tunOn)
+        onMainActor { target?.applyComputed(d, dedup: r) }
+    }
     func tick() {
-        let cur = reader()
-        guard let p = prev else { prev = cur; return }
-        prev = cur
+        let cur = readerBox.value()
+        guard let p = prevBox.withLock({ old -> RawSample? in
+            let prev = old
+            old = cur
+            return prev
+        }) else { return }
         let d = TrafficDiff.diff(prev: p, cur: cur)
         apply(d)
     }
     func apply(_ d: SampleDelta) {
         let r = TrafficDedup.apps(d.procs, tun: d.tunOn)
-        DispatchQueue.main.async {
-            self.sampleCount += 1
-            self.history.add(totalIn: d.totalIn, totalOut: d.totalOut, apps: r.apps, tun: d.tunOn, at: d.at)
-            let s = d.seconds
-            func rate(_ a: AppBytes) -> AppBytes { AppBytes(name: a.name, inB: UInt64(Double(a.inB) / s), outB: UInt64(Double(a.outB) / s)) }
-            self.live = r.apps.map(rate).filter { $0.total >= 512 }; self.liveForwarder = r.forwarder.map(rate)
-            if let ti = d.totalIn, let to = d.totalOut {
-                self.liveTotal = (Double(ti) / s, Double(to) / s)
-                if s < 10 { self.liveSeries.append((Double(ti) / s, Double(to) / s)); if self.liveSeries.count > 30 { self.liveSeries.removeFirst(self.liveSeries.count - 30) } }
-            } else { self.liveTotal = nil }
-            self.tunOn = d.tunOn; self.updated = d.at
-        }
+        onMainActor { self.applyComputed(d, dedup: r) }
+    }
+    private func applyComputed(_ d: SampleDelta, dedup r: (apps: [AppBytes], forwarder: AppBytes?)) {
+        self.sampleCount += 1
+        self.history.add(totalIn: d.totalIn, totalOut: d.totalOut, apps: r.apps, tun: d.tunOn, at: d.at)
+        let s = d.seconds
+        func rate(_ a: AppBytes) -> AppBytes { AppBytes(name: a.name, inB: UInt64(Double(a.inB) / s), outB: UInt64(Double(a.outB) / s)) }
+        self.live = r.apps.map(rate).filter { $0.total >= 512 }; self.liveForwarder = r.forwarder.map(rate)
+        if let ti = d.totalIn, let to = d.totalOut {
+            self.liveTotal = (Double(ti) / s, Double(to) / s)
+            if s < 10 { self.liveSeries.append((Double(ti) / s, Double(to) / s)); if self.liveSeries.count > 30 { self.liveSeries.removeFirst(self.liveSeries.count - 30) } }
+        } else { self.liveTotal = nil }
+        self.tunOn = d.tunOn; self.updated = d.at
     }
     func flush() { if history.dirty && !MOTests.active { history.save() } }
     /// 测试注入

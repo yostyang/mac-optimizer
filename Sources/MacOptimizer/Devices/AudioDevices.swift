@@ -14,9 +14,9 @@ enum AudioDevices {
     static func globalAddr(_ sel: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
-    static var defaultInputAddr = globalAddr(kAudioHardwarePropertyDefaultInputDevice)
-    static var defaultOutputAddr = globalAddr(kAudioHardwarePropertyDefaultOutputDevice)
-    static var devicesAddr = globalAddr(kAudioHardwarePropertyDevices)
+    static var defaultInputAddr: AudioObjectPropertyAddress { globalAddr(kAudioHardwarePropertyDefaultInputDevice) }
+    static var defaultOutputAddr: AudioObjectPropertyAddress { globalAddr(kAudioHardwarePropertyDefaultOutputDevice) }
+    static var devicesAddr: AudioObjectPropertyAddress { globalAddr(kAudioHardwarePropertyDevices) }
 
     /// 当前默认输入 / 输出设备（读不到返回 nil）
     static func defaultDevice(input: Bool) -> AudioDeviceID? {

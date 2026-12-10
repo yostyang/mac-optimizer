@@ -22,6 +22,7 @@ private final class LoginItemFixture: CommandRunner {
     }
 }
 
+@MainActor
 enum PhaseZero {
     static func tests() {
         typealias T = MOTests

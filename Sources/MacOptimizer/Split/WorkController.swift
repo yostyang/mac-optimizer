@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 final class WorkController: ObservableObject {
     static let shared = WorkController(listing: SystemWorkWindows.shared, mover: SystemWorkWindows.shared, defaults: .standard)
 

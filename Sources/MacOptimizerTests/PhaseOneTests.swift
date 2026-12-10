@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 enum PhaseOne {
     static func tests() {
         typealias T = MOTests

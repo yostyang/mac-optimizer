@@ -108,6 +108,7 @@ struct ScoreRing: View {
 }
 
 // MARK: - 动作
+@MainActor
 enum Actions {
     static var confirmQuit: (ProcInfo) -> Bool = { p in
         let a = NSAlert(); a.messageText = "退出「\(p.name)」？"
@@ -133,6 +134,7 @@ enum Actions {
     }
 }
 
+@MainActor
 final class UIState: ObservableObject {
     static let shared = UIState()
     @Published var micMuted = Mic.muted
@@ -254,6 +256,7 @@ struct MetricTiles: View {
 }
 
 
+@MainActor
 enum IconCache {
     private static var c: [Int32: NSImage?] = [:]
     /// 进程行只显示 16 pt，缓存固定 2x 小图，避免保留每个应用的整套大尺寸表示。
@@ -395,7 +398,7 @@ enum PanelHeight {
 }
 /// 测量面板内容高度：用 PreferenceKey 把 ScrollView 里内容的真实高度传回 PanelView
 struct PanelContentHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+    static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 struct PanelView: View {
@@ -419,6 +422,7 @@ struct PanelView: View {
 }
 
 /// 面板内的键盘处理（↑↓ 选进程、↵ 处理、⌘K 更多操作）
+@MainActor
 final class PanelKeys {
     static let shared = PanelKeys()
     var handler: ((NSEvent) -> Bool)?
@@ -428,7 +432,7 @@ struct PanelKeyRouter: NSViewRepresentable {
     func updateNSView(_ v: NSView, context: Context) {}
 }
 final class PanelKeyView: NSView {
-    private var monitor: Any?
+    private nonisolated(unsafe) var monitor: Any?
     override var acceptsFirstResponder: Bool { true }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -586,6 +590,7 @@ final class SwallowView: NSView {
     override func scrollWheel(with e: NSEvent) {}
     override func performKeyEquivalent(with e: NSEvent) -> Bool { if e.keyCode == Key.escape { Overlay.close() }; return true }
 }
+@MainActor
 enum Overlay {
     private(set) static var windows: [NSWindow] = []
     private static var timer: Timer?
@@ -624,7 +629,7 @@ enum Overlay {
         NSApp.activate(ignoringOtherApps: true)
         for w in windows { w.orderFrontRegardless() }
         windows.first?.makeKeyAndOrderFront(nil); windows.first?.makeFirstResponder(windows.first?.contentView)
-        timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in close() }
+        timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in onMainActor { Overlay.close() } }
     }
     static func close() {
         timer?.invalidate(); timer = nil
@@ -660,6 +665,7 @@ struct GlowAlert: View {
 }
 
 // MARK: - 菜单栏
+@MainActor
 final class StatusBar: NSObject, NSPopoverDelegate {
     static let shared = StatusBar()
     private(set) var item: NSStatusItem?
@@ -669,9 +675,9 @@ final class StatusBar: NSObject, NSPopoverDelegate {
     func setup() {
         popover.behavior = .transient; popover.animates = false; popover.delegate = self
         Monitor.shared.$s.receive(on: RunLoop.main).sink { [weak self] _ in self?.render() }.store(in: &subs)
-        BatteryAlerts.shared.$settings.receive(on: RunLoop.main).sink { [weak self] _ in DispatchQueue.main.async { self?.render() } }.store(in: &subs)
+        BatteryAlerts.shared.$settings.receive(on: RunLoop.main).sink { [weak self] _ in onMainActor { self?.render() } }.store(in: &subs)
         // 2.11 合并状态图标：配置、音量、Wi-Fi 变化时重画
-        TrioModel.shared.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in DispatchQueue.main.async { self?.render() } }.store(in: &subs)
+        TrioModel.shared.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in onMainActor { self?.render() } }.store(in: &subs)
         apply()
     }
     func apply() {

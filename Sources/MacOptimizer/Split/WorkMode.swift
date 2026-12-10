@@ -7,9 +7,13 @@ import ApplicationServices
 
 /// 界面语言：跟随系统；测试可强制中文或英文。新功能的用户可见句子都走这里或 `text(en:)`。
 enum L {
-    static var forceEnglish: Bool?
+    private static let forceBox = LockedBox<Bool?>(nil)
+    static var forceEnglish: Bool? {
+        get { forceBox.value }
+        set { forceBox.value = newValue }
+    }
     static var en: Bool {
-        if let forceEnglish { return forceEnglish }
+        if let force = forceBox.value { return force }
         return Locale.preferredLanguages.first?.hasPrefix("en") == true
     }
     static func text(_ zh: String, _ en: String) -> String { self.en ? en : zh }
@@ -32,8 +36,8 @@ struct LiveWindow: Equatable, Identifiable {
     }
 }
 
-protocol WorkWindowListing { func liveWindows() -> [LiveWindow] }
-protocol WorkWindowMoving {
+@MainActor protocol WorkWindowListing { func liveWindows() -> [LiveWindow] }
+@MainActor protocol WorkWindowMoving {
     func currentFrame(id: UInt32) -> CGRect?
     /// 读回失败或窗口已关闭返回 nil。不可移动时返回移动前的矩形（调用方用 classify 判断）。
     func move(id: UInt32, to frame: CGRect) -> CGRect?
@@ -298,6 +302,7 @@ struct WorkOutcome: Equatable {
     }
 }
 
+@MainActor
 enum WorkApply {
     /// 按已经生成的计划移动。计划本身不移动；调用方必须先把预览给用户看过。
     static func apply(plan: WorkPlan, mover: WorkWindowMoving) -> WorkOutcome {
@@ -364,6 +369,7 @@ struct WorkStore {
 
 // MARK: - 系统窗口（只读列举 + 按缓存的 AX 元素移动；没有启动或退出入口）
 
+@MainActor
 final class SystemWorkWindows: WorkWindowListing, WorkWindowMoving, ZoneWindowRaising, ZoneAppActivating {
     static let shared = SystemWorkWindows()
     private var ax: [UInt32: AXUIElement] = [:]

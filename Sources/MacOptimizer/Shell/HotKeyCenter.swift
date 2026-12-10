@@ -4,6 +4,7 @@ import Foundation
 
 // MARK: - 多热键中心（Carbon，按 EventHotKeyID 分发）
 /// CommandPalette 与音频快捷键共用一个 Carbon 事件处理器，按 hotkey id 分发到各自动作。
+@MainActor
 final class HotKeyCenter {
     static let shared = HotKeyCenter()
     private var handler: EventHandlerRef?
@@ -17,7 +18,12 @@ final class HotKeyCenter {
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var id = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-            HotKeyCenter.shared.actions[id.id]?()
+            let hit = id.id
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { HotKeyCenter.shared.actions[hit]?() }
+            } else {
+                onMainActor { HotKeyCenter.shared.actions[hit]?() }
+            }
             return noErr
         }, 1, &spec, nil, &handler)
     }
@@ -42,6 +48,7 @@ final class HotKeyCenter {
 // MARK: - 快捷键配置与动作
 /// 可录制的全局快捷键：命令面板（默认 ⌥Space）+ 麦克风静音 + 输出 / 输入设备轮换。
 /// 新热键默认不设置，避免与其他应用冲突；存储键保持与命令面板相同的 `*.code` / `*.mods` 结构。
+@MainActor
 enum HotKeySlot: String, CaseIterable {
     case palette, micMute, outputNext, inputNext
 

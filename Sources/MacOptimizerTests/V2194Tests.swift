@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 
 /// 站在微信 / QQ 的位置：AXRaise 会返回成功，但只有先激活这个进程，窗口才会到最前面。不会启动应用。
+@MainActor
 final class NeedsActivateWorld: WorkWindowListing, WorkWindowMoving, ZoneWindowRaising, ZoneAppActivating {
     var windows: [LiveWindow] = []
     var frames: [UInt32: CGRect] = [:]
@@ -62,6 +63,7 @@ final class NeedsActivateWorld: WorkWindowListing, WorkWindowMoving, ZoneWindowR
     }
 }
 
+@MainActor
 enum V2194Tests {
     static func tests() {
         typealias T = MOTests

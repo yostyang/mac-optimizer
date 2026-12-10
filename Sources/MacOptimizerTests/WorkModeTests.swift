@@ -3,6 +3,7 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 final class FakeWorkWorld: WorkWindowListing, WorkWindowMoving, ZoneWindowRaising {
     var windows: [LiveWindow] = []
     var frames: [UInt32: CGRect] = [:]
@@ -37,6 +38,7 @@ final class FakeWorkWorld: WorkWindowListing, WorkWindowMoving, ZoneWindowRaisin
     }
 }
 
+@MainActor
 enum WorkModeTests {
     static func tests() {
         typealias T = MOTests

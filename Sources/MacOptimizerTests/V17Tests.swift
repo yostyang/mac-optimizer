@@ -12,7 +12,7 @@ extension MOTests {
         check(SpeedCalc.tier(5).hasPrefix("基础宽带") && SpeedCalc.tier(80).hasPrefix("百兆宽带") && SpeedCalc.tier(1000).hasPrefix("千兆级"), "档位只给文字说明，不编排名")
         check(!SpeedCalc.tier(80).contains("超过") && !SpeedCalc.tier(80).contains("%"), "档位不含排名和百分比宣传")
         sec("流量聚合与裁剪")
-        var store = TrafficStore()
+        let store = TrafficStore()
         store.buckets = []
         let base = Date(timeIntervalSince1970: 1_700_000_000)
         store.add(downBps: 1000, upBps: 100, tun: false, date: base)
