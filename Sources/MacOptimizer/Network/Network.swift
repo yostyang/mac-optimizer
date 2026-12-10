@@ -133,7 +133,7 @@ final class RealNetProbe: NetProbe {
     }
     func effectiveDNS() -> [String] { NetParse.effectiveDNS(r.run("/usr/sbin/scutil", ["--dns"]).out) }
     func serviceDNS() -> [DNSServiceState] { DNSFixer(runner: r, backupURL: nil).status().services }   // 只读
-    func vpnApps() -> [String] { NSWorkspace.shared.runningApplications.compactMap { $0.localizedName }.filter { $0.contains("VPN") || $0.contains("鹊桥") || $0.contains("LetsVPN") } }
+    func vpnApps() -> [String] { NSWorkspace.shared.runningApplications.compactMap { $0.localizedName }.filter { DiagnosticRules.isVPN($0) } }
 }
 
 final class NetDiag: ObservableObject {

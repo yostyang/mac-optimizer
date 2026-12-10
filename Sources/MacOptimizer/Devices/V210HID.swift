@@ -14,7 +14,8 @@ import IOKit
 import IOKit.hid
 import CoreBluetooth
 
-/// BLE 诊断：扫 K3 Pro 的 BLE 广播并枚举 GATT 服务/特征（--ble-keychron）
+#if MO_TESTS
+/// BLE 诊断：扫 K3 Pro 的 BLE 广播并枚举 GATT 服务/特征（--ble-keychron，仅测试包编入）
 final class KeychronBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let shared = KeychronBLE()
     var central: CBCentralManager!
@@ -71,6 +72,7 @@ final class KeychronBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
     }
 }
+#endif
 
 struct KeychronReading: Equatable {
     let percent: Int
@@ -168,7 +170,8 @@ enum KeychronHID {
         if readings.isEmpty { print("没有读到可用的电量") }
     }
 
-    /// 排查用：打印每个 Keychron HID 节点的用法页、报告描述符和 1–8 号输入报告
+    #if MO_TESTS
+    /// 排查用：打印每个 Keychron HID 节点的用法页、报告描述符和 1–8 号输入报告（仅测试包编入）
     static func dumpHID() {
         guard access() == .granted else { print("没有「输入监控」权限"); return }
         let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
@@ -293,6 +296,7 @@ enum KeychronHID {
         send([0xAB, 0x06, 0xA2, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA8, 0x00], "工厂测试 CHARGING_ADC")
         Unmanaged<Ctx>.fromOpaque(cctx).release()
     }
+    #endif
 }
 
 extension BTParse {

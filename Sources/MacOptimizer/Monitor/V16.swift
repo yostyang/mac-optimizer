@@ -358,9 +358,9 @@ final class DockMode: ObservableObject {
     }
     /// 系统里是否能看到本 App 的「阻止空闲睡眠」断言（用于自检）
     static func systemSeesAssertion() -> Bool {
-        var dict: Unmanaged<CFDictionary>?
-        guard IOPMCopyAssertionsByProcess(&dict) == kIOReturnSuccess, let d = dict?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
-        return ((d[NSNumber(value: getpid())] ?? nil) ?? []).contains { ($0["AssertType"] as? String) == IOPMSleepAssertion.type && ($0["AssertName"] as? String) == assertName }
+        PowerAssertions.hasCurrentProcessAssertion {
+            ($0["AssertType"] as? String) == IOPMSleepAssertion.type && ($0["AssertName"] as? String) == assertName
+        }
     }
 }
 

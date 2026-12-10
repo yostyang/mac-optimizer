@@ -509,6 +509,16 @@ final class Monitor: ObservableObject {
 }
 
 // MARK: - 常亮 / 麦克风 / 截图
+enum PowerAssertions {
+    /// 查询系统当前是否记录了本进程满足条件的电源断言（KeepAwake 与 DockMode 共用）。
+    static func hasCurrentProcessAssertion(matching: ([String: Any]) -> Bool) -> Bool {
+        var dict: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&dict) == kIOReturnSuccess,
+              let d = dict?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
+        return (d[NSNumber(value: getpid())] ?? []).contains(where: matching)
+    }
+}
+
 final class KeepAwake: ObservableObject {
     static var shared = KeepAwake()
     static let key = "keepAwake.enabled"
@@ -528,9 +538,10 @@ final class KeepAwake: ObservableObject {
     func stop() { if on { IOPMAssertionRelease(id); on = false } }
     /// 系统里本进程是否持有常亮断言（测试用）
     static func systemSeesAssertion() -> Bool {
-        var dict: Unmanaged<CFDictionary>?
-        guard IOPMCopyAssertionsByProcess(&dict) == kIOReturnSuccess, let d = dict?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
-        return ((d[NSNumber(value: getpid())] ?? nil) ?? []).contains { ($0["AssertType"] as? String) == (kIOPMAssertionTypePreventUserIdleDisplaySleep as String) || ($0["AssertName"] as? String)?.contains("保持常亮") == true }
+        PowerAssertions.hasCurrentProcessAssertion {
+            ($0["AssertType"] as? String) == (kIOPMAssertionTypePreventUserIdleDisplaySleep as String)
+                || ($0["AssertName"] as? String)?.contains("保持常亮") == true
+        }
     }
 }
 

@@ -140,7 +140,7 @@ struct NetworkPage: View {
             }
         }
     }
-    var runningVPNs: [String] { NSWorkspace.shared.runningApplications.compactMap { $0.localizedName }.filter { $0.contains("VPN") || $0.contains("鹊桥") } }
+    var runningVPNs: [String] { NSWorkspace.shared.runningApplications.compactMap { $0.localizedName }.filter { DiagnosticRules.isVPN($0) } }
 }
 
 /// 蓝牙设备电量（电池页）。2.16 N5：每台设备单独显示有效 / 缓存 / 过期 / 未取得，

@@ -1,6 +1,6 @@
 # Mac 一键优化 · 开发交接
 
-更新：2026-12-09 · 代码版本 **2.19.5**（`CFBundleVersion` 52） · 已发布最新版 **2.19.0（50）** · 最低系统 macOS 13（各版本内容见文末分节，最新在最后）
+更新：2026-12-10 · 代码版本 **2.20.0**（`CFBundleVersion` 53） · 已发布最新版 **2.19.0（50）** · 最低系统 macOS 13（各版本内容见文末分节，最新在最后）
 
 界面规则的现行入口是 [docs/ui-spec-2.16.md](docs/ui-spec-2.16.md)：颜色、字号、内边距、布局门槛、对比度口径和 N1–N10 状态都记在那里；本文只讲怎么跑起来和每个版本的实现细节。
 
@@ -391,6 +391,13 @@
 
 - **工作模式**：`WorkMode.swift` / `WorkModeView.swift`。只保存用户勾选的窗口（bundle id，没有 bundle id 时用应用名）及其相对所在显示器可用区域的位置和大小，键 `work.layouts.v1`。恢复必须先预览；确认时再核对一次。显示器不在当前排列、窗口放不进现在的可用区域、应用没开、窗口标题对不上或有多个同名窗口、窗口不可移动，都会跳过并写明原因。能放的照放。不启动应用，不退出任何应用。保存、删除、重命名和这次窗口移动各自可以撤销一步。
 - **应用默认分区**：`AppZones.swift`。一个应用在一块屏幕上指定一个区（栏 + 整栏 / 上 / 下），键 `split.appZones.v1`。右栏已经上下拆分时，两个应用可以分别放上半区和下半区。2.18 的记录没有 `role` / `joinsStack`，读出来仍是最前面的窗口、不叠放。没打开的应用跳过，不启动。
+
+## 2.20.0（诊断规则外部化、死代码清理与根目录整理）
+
+- **诊断规则外部化**：新增 `Shell/DiagnosticRules.swift`（`DiagnosticConfig` / `DiagnosticRules`，键 `diagnostic.rules.v1`），统一浏览器关键词、VPN 客户端关键词、高内存阈值、虚拟机宿主机 bundle ID 与用户自定义忽略名单；`main.swift`、`NetView.swift`、`Network.swift` 统一复用 `DiagnosticRules`，移除硬编码的 `"Grok"`、`"工作"` 豁免与 `"鹊桥VPN"` 控制台进程查杀逻辑。
+- **死代码清理与隔离**：移除已废弃的 `SpeedTester` / `SpeedCard`（`Network/SpeedTraffic.swift`，保留 `SpeedCalc` 供旧单测）；将 Keychron 4 个一次性诊断 CLI 参数与 `KeychronBLE` 收入 `#if MO_TESTS`，不再编入正式发布包；抽取 `PowerAssertions.hasCurrentProcessAssertion` 消除 `Monitor.swift` 与 `V16.swift` 中重复的 `IOPMCopyAssertionsByProcess` 代码。
+- **仓库根目录整理**：将根目录 16 份 `发布说明-*.md` 归档至 `docs/releases/`，同步更新 `CHANGELOG.md` 引用。
+- **自检**：新增 `V220Tests.swift`（13 项）。未改动充电助手源码，助手签名哈希保持不变。
 
 ## 2.19.5（性能止血与并发/进程加固）
 

@@ -33,104 +33,6 @@ enum SpeedCalc {
     }
 }
 
-struct SpeedResult {
-    var downMbps = 0.0
-    var upMbps = 0.0
-    var idleMs: Double?
-    var downMs: Double?
-    var upMs: Double?
-    var jitterMs = 0.0
-    var samples: [Double] = []
-    var failed = false
-    var note = ""
-    var tierText: String { SpeedCalc.tier(downMbps) }
-}
-
-// MARK: - 测速（用户点击才跑）
-final class SpeedTester: ObservableObject {
-    static let shared = SpeedTester()
-    @Published var result = SpeedResult()
-    @Published var running = false
-    var downloadURL = URL(string: "https://speed.cloudflare.com/__down?bytes=20000000")!
-    var uploadURL = URL(string: "https://speed.cloudflare.com/__up")!
-    var smallURL = URL(string: "https://www.apple.com")!
-    func run() {
-        guard !running else { return }
-        running = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            var lat: [Double] = []
-            for _ in 0..<3 {
-                let t0 = Date()
-                let ok = self.fetch(self.smallURL, timeout: 5, body: nil)
-                if ok { lat.append(Date().timeIntervalSince(t0) * 1000) }
-            }
-            let idle = SpeedCalc.avg(lat)
-            let down = self.download()
-            let up = self.upload()
-            let failed = down.bytes == 0 && up.bytes == 0
-            let r = SpeedResult(
-                downMbps: SpeedCalc.mbps(bytes: down.bytes, seconds: down.seconds),
-                upMbps: SpeedCalc.mbps(bytes: up.bytes, seconds: up.seconds),
-                idleMs: idle, downMs: down.ms, upMs: up.ms,
-                jitterMs: SpeedCalc.jitter(lat), samples: down.samples,
-                failed: failed,
-                note: failed ? "测速端点连不上：请检查网络或 VPN 后再试，本次没有谎报速度" : "测速端点为 Cloudflare 公开端点，实际速度受对方服务器和 Wi-Fi 链路影响")
-            DispatchQueue.main.async { self.result = r; self.running = false }
-        }
-    }
-    private func fetch(_ url: URL, timeout: TimeInterval, body: Data?) -> Bool {
-        var req = URLRequest(url: url, timeoutInterval: timeout)
-        if let b = body { req.httpMethod = "POST"; req.httpBody = b }
-        var done = false
-        var ok = false
-        let task = URLSession.shared.dataTask(with: req) { _, resp, err in
-            if err == nil, let h = resp as? HTTPURLResponse, h.statusCode < 400 { ok = true }
-            done = true
-        }
-        task.resume()
-        let end = Date().addingTimeInterval(timeout + 2)
-        while !done, Date() < end { Thread.sleep(forTimeInterval: 0.05) }
-        if !done { task.cancel() }
-        return ok
-    }
-    private func download() -> (bytes: Int64, seconds: Double, ms: Double?, samples: [Double]) {
-        let t0 = Date()
-        var bytes: Int64 = 0
-        var done = false
-        let task = URLSession.shared.dataTask(with: downloadURL) { data, resp, error in
-            if error == nil, let response = resp as? HTTPURLResponse, (200..<300).contains(response.statusCode) {
-                bytes = Int64(data?.count ?? 0)
-            }
-            done = true
-        }
-        task.resume()
-        let end = Date().addingTimeInterval(30)
-        while !done, Date() < end { Thread.sleep(forTimeInterval: 0.05) }
-        if !done { task.cancel() }
-        let sec = Date().timeIntervalSince(t0)
-        // 完成后才能取得总字节数，无法据此还原逐秒曲线。
-        return (bytes, sec, nil, [])
-    }
-    private func upload() -> (bytes: Int64, seconds: Double, ms: Double?) {
-        let body = Data(repeating: 0, count: 5_000_000)
-        var req = URLRequest(url: uploadURL, timeoutInterval: 30)
-        req.httpMethod = "POST"; req.httpBody = body
-        let t0 = Date()
-        var ok = false
-        var done = false
-        let task = URLSession.shared.dataTask(with: req) { _, resp, err in
-            if err == nil, let h = resp as? HTTPURLResponse, h.statusCode < 400 { ok = true }
-            done = true
-        }
-        task.resume()
-        let end = Date().addingTimeInterval(32)
-        while !done, Date() < end { Thread.sleep(forTimeInterval: 0.05) }
-        if !done { task.cancel() }
-        let sec = Date().timeIntervalSince(t0)
-        return (ok ? Int64(body.count) : 0, sec, nil)
-    }
-}
-
 // MARK: - 流量历史（分钟桶，JSON 持久化，30 天外删除，上限 43200 条）
 struct TrafficBucket: Codable, Equatable {
     var minute: Int64
@@ -282,34 +184,6 @@ final class NetInfo: ObservableObject {
 }
 
 // MARK: - 界面卡片
-struct SpeedCard: View {
-    @ObservedObject var t = SpeedTester.shared
-    var body: some View {
-        Card(title: "测速", icon: "speedometer") {
-            HStack(spacing: 20) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("下载").font(DS.sub()).foregroundColor(DS.text.secondary)
-                    Text(String(format: "%.1f", t.result.downMbps)).font(DS.num(17, .semibold))
-                    Text("Mbps").font(DS.sub()).foregroundColor(DS.text.secondary)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("上传").font(DS.sub()).foregroundColor(DS.text.secondary)
-                    Text(String(format: "%.1f", t.result.upMbps)).font(DS.num(17, .semibold))
-                    Text("Mbps").font(DS.sub()).foregroundColor(DS.text.secondary)
-                }
-                Spacer()
-                Button(t.running ? "测速中…" : "开始测速") { t.run() }.buttonStyle(PillButton()).disabled(t.running).accessibilityIdentifier("speed.run")
-            }
-            Text("显示整次传输的平均速度，暂不提供逐秒曲线").font(DS.sub()).foregroundColor(DS.text.secondary)
-            HStack(spacing: 12) {
-                Text("空闲延迟：" + (t.result.idleMs.map { String(format: "%.0f ms", $0) } ?? "—")).font(DS.sub()).foregroundColor(DS.text.secondary)
-                Text("抖动：" + String(format: "%.1f ms", t.result.jitterMs)).font(DS.sub()).foregroundColor(DS.text.secondary)
-            }
-            Text(t.result.failed ? t.result.note : t.result.tierText).font(DS.sub()).foregroundColor(t.result.failed ? DS.text.bad : DS.text.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("只在你点开始测速时跑，不常驻测速").font(DS.sub()).foregroundColor(DS.text.secondary)
-        }
-    }
-}
 struct TrafficCard: View {
     @ObservedObject var store = TrafficStore.shared
     @ObservedObject var mon = Monitor.shared

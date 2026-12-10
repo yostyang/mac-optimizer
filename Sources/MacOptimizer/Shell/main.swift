@@ -70,10 +70,11 @@ enum Sys {
             return AppUse(name: a.localizedName ?? (path as NSString).lastPathComponent, cpu: mine.reduce(0) { $0 + $1.cpu }, memGB: mine.reduce(0) { $0 + $1.rss } / 1048576, app: a)
         }.sorted { $0.memGB > $1.memGB }
     }
-    static let browserWords = ["Chrome", "Edge", "Safari", "Firefox", "Arc", "豆包", "Doubao", "夸克", "Quark", "浏览器", "Browser"]
-    static func isBrowser(_ n: String) -> Bool { browserWords.contains { n.contains($0) } && !n.contains("工作") }
-    static func isVPN(_ n: String) -> Bool { n.contains("VPN") || n.contains("鹊桥") }
-    static func quitClaude() { for app in NSWorkspace.shared.runningApplications where app.bundleIdentifier == "com.anthropic.claudefordesktop" { _ = app.terminate() } }
+    static var browserWords: [String] { DiagnosticRules.current.browserKeywords }
+    static func isBrowser(_ n: String) -> Bool { DiagnosticRules.isBrowser(n) }
+    static func isVPN(_ n: String) -> Bool { DiagnosticRules.isVPN(n) }
+    static func quitVMApps(_ targets: [NSRunningApplication]) { for app in targets { _ = app.terminate() } }
+    static func quitClaude() { quitVMApps(NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == "com.anthropic.claudefordesktop" }) }
     static func restartSpotlight() { _ = ProcessRunner.run("/usr/bin/killall", ["corespotlightd", "helpd", "mds_stores"]) }
     static func memoryFreePercentage(_ output: String) -> Int? {
         guard let line = output.split(whereSeparator: \.isNewline).first(where: { $0.contains("free percentage:") }),
@@ -122,29 +123,29 @@ final class Model: ObservableObject {
             let sp = Sys.cpu(["corespotlightd", "helpd", "mds_stores"], ps)
             if sp > 40 { pen += 15; iss.append(Issue(title: "Spotlight 索引卡住", detail: "占用 \(Int(sp))% CPU，重启它不会丢任何数据", action: Sys.restartSpotlight, on: true, verify: { ps.filter { ["corespotlightd", "helpd", "mds_stores"].contains($0.name) }.allSatisfy { !OperationCheck.processExists($0.pid) } })) }
 
+            let rules = DiagnosticRules.current
             let vm = ps.filter { $0.name == Sys.vmName }
             if !vm.isEmpty {
                 let c = vm.reduce(0) { $0 + $1.cpu }, g = vm.reduce(0) { $0 + $1.rss } / 1048576
-                let claudeOn = apps.contains { $0.name.hasPrefix("Claude") }
+                let vmOwners = DiagnosticRules.vmOwnerApps(in: NSWorkspace.shared.runningApplications, config: rules)
+                let ownerNames = vmOwners.compactMap(\.localizedName)
+                let ownerTag = ownerNames.isEmpty ? "" : "（" + ownerNames.joined(separator: " / ") + "）"
                 if c > 50 { pen += 20 } else { pen += 5 }
-                iss.append(Issue(title: "后台虚拟机在运行" + (claudeOn ? "（Claude）" : ""), detail: String(format: "占用 %.0f%% CPU、%.1f GB 内存；没有任务在跑就可以退出", c, g), action: claudeOn ? Sys.quitClaude : nil, on: c > 50 && claudeOn, verify: { !NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.anthropic.claudefordesktop" } }))
+                iss.append(Issue(title: "后台虚拟机在运行" + ownerTag, detail: String(format: "占用 %.0f%% CPU、%.1f GB 内存；没有任务在跑就可以退出", c, g), action: vmOwners.isEmpty ? nil : { Sys.quitVMApps(vmOwners) }, on: c > 50 && !vmOwners.isEmpty, verify: { vmOwners.allSatisfy(\.isTerminated) }))
             }
 
-            let vpns = apps.filter { Sys.isVPN($0.name) }
+            let vpns = apps.filter { DiagnosticRules.isVPN($0.name, config: rules) }
             if vpns.count > 1 {
                 pen += 10
                 iss.append(contentsOf: Sys.vpnConflicts(vpns))
             }
-            if ps.contains(where: { $0.comm.contains("鹊桥VPN.app/Contents/MacOS/console") }) {
-                pen += 5; iss.append(Issue(title: "鹊桥VPN 控制台窗口", detail: "网页窗口持续占用 CPU，可按需选择处理", action: { for p in ps where p.comm.contains("鹊桥VPN.app/Contents/MacOS/console") && p.pid > 1 && p.pid != getpid() { _ = kill(p.pid, SIGTERM) } }, on: false, verify: { ps.filter { $0.comm.contains("鹊桥VPN.app/Contents/MacOS/console") }.allSatisfy { !OperationCheck.processExists($0.pid) } }))
-            }
 
-            let browsers = apps.filter { Sys.isBrowser($0.name) }
+            let browsers = apps.filter { DiagnosticRules.isBrowser($0.name, config: rules) }
             if browsers.count > 1 {
                 pen += 10
                 for b in browsers { let a = b.app; iss.append(Issue(title: "浏览器：\(b.name)", detail: String(format: "占用 %.1f GB 内存（同时开着 %d 个浏览器）", b.memGB, browsers.count), action: { _ = a.terminate() }, on: false, verify: { a.isTerminated })) }
             }
-            for h in apps where h.memGB > 2.5 && !Sys.isBrowser(h.name) && !h.name.contains("Grok") {
+            for h in apps where DiagnosticRules.isHighMemory(h.memGB, appName: h.name, config: rules) {
                 let a = h.app; iss.append(Issue(title: "占内存较多：\(h.name)", detail: String(format: "占用 %.1f GB 内存", h.memGB), action: { _ = a.terminate() }, on: false, verify: { a.isTerminated }))
             }
             if memFree < 20 { pen += 20 } else if memFree < 40 { pen += 8 }
@@ -207,8 +208,9 @@ enum Loaders {
         let ps = Sys.procs()
         switch id {
         case .resources:
+            let rules = DiagnosticRules.current
             return Sys.appUsage(ps).prefix(15).map { u in let a = u.app
-                return Row(icon: a.icon, title: u.name, subtitle: String(format: "内存 %.1f GB · CPU %.0f%%", u.memGB, u.cpu), actionTitle: u.name.contains("Grok") ? nil : "退出", action: { _ = a.terminate() }, verify: { a.isTerminated }, key: Loaders.appKey(a)) }
+                return Row(icon: a.icon, title: u.name, subtitle: String(format: "内存 %.1f GB · CPU %.0f%%", u.memGB, u.cpu), actionTitle: DiagnosticRules.isIgnored(u.name, config: rules) ? nil : "退出", action: { _ = a.terminate() }, verify: { a.isTerminated }, key: Loaders.appKey(a)) }
         case .startup:
             switch LoginItems.names() {
             case .success(let names): return names.map { LoginItems.row($0) }
@@ -226,8 +228,9 @@ enum Loaders {
         case .virtualMachines:
             let vm = ps.filter { $0.name == Sys.vmName }
             if vm.isEmpty { return [] }
-            let targets = NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == "com.anthropic.claudefordesktop" }
-            return [Row(icon: nil, title: "虚拟机（Claude 桌面版等）", subtitle: String(format: "占用 %.0f%% CPU、%.1f GB 内存", vm.reduce(0) { $0 + $1.cpu }, vm.reduce(0) { $0 + $1.rss } / 1048576), actionTitle: targets.isEmpty ? nil : "退出 Claude", action: Sys.quitClaude,
+            let targets = DiagnosticRules.vmOwnerApps(in: NSWorkspace.shared.runningApplications)
+            let names = targets.compactMap(\.localizedName).joined(separator: " / ")
+            return [Row(icon: nil, title: names.isEmpty ? "后台虚拟机" : "虚拟机（\(names)）", subtitle: String(format: "占用 %.0f%% CPU、%.1f GB 内存", vm.reduce(0) { $0 + $1.cpu }, vm.reduce(0) { $0 + $1.rss } / 1048576), actionTitle: targets.isEmpty ? nil : "退出宿主机应用", action: { Sys.quitVMApps(targets) },
                         verify: { !targets.isEmpty && targets.allSatisfy { $0.isTerminated } })]
         case .vpn:
             let v = Sys.appUsage(ps).filter { Sys.isVPN($0.name) }
@@ -687,10 +690,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if args.contains("--read-capabilities") { HardwareCapabilities.printSnapshot(); exit(0) }
         if args.contains("--read-classic-batteries") { RealBTSource.printClassicSnapshot(); exit(0) }
         if args.contains("--read-keychron-battery") { KeychronHID.printSnapshot(); exit(0) }
+        #if MO_TESTS
         if args.contains("--dump-keychron-hid") { KeychronHID.dumpHID(); exit(0) }
         if args.contains("--watch-keychron") { KeychronHID.watch(logPath: "/tmp/keychron-watch.log"); exit(0) }
         if args.contains("--ble-keychron") { KeychronHID.bleScan(); exit(0) }
         if args.contains("--probe-keychron-raw") { KeychronHID.probeRaw(); exit(0) }
+        #endif
         if !args.contains("--selftest") && !args.contains("--selftest-ci") && !args.contains("--uitest") && !args.contains("--snapshot") { _ = SplitController.shared.tracker }
         if let i = args.firstIndex(of: "--charge") { exit(ChargeCLI.run(Array(args[(i + 1)...]))) }
         #if MO_TESTS
