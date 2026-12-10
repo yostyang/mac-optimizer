@@ -622,21 +622,23 @@ struct SettingsPage: View {
     var body: some View {
         // 2.17：快捷键行增加后页面加高，按规范改为「摘要不滚动、详情局部滚动」
         PageScaffold(padding: 20) {
-            PageHeader(title: "设置", sub: "全局快捷键、菜单栏与启动")
+            PageHeader(title: "设置", sub: "全局快捷键、菜单栏、启动与诊断规则")
         } details: {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(spacing: 1) {
+            VStack(alignment: .leading, spacing: 14) {
+                InsetGroup(title: "全局快捷键", sub: "系统级热键，无需辅助功能权限，任意界面随时唤起。") {
                     let _ = hkTick
-                    ForEach(HotKeySlot.allCases, id: \.self) { slot in
+                    ForEach(Array(HotKeySlot.allCases.enumerated()), id: \.element) { idx, slot in
+                        if idx > 0 { Hairline().padding(.leading, 38) }
                         hotkeyRow(slot)
-                        Hairline().padding(.leading, 38)
                     }
-                    row("菜单栏", "menubar.rectangle", "在菜单栏显示实时指标", "关闭后停止低频采样") {
+                }
+                InsetGroup(title: "菜单栏与面板") {
+                    SettingRow(symbol: "menubar.rectangle", tint: accent, title: "在菜单栏显示实时指标", sub: "关闭后停止低频采样") {
                         Toggle("", isOn: $ui.menuBar).toggleStyle(.switch).controlSize(.small).labelsHidden()
                             .accessibilityIdentifier("set.menubar")
                     }
                     Hairline().padding(.leading, 38)
-                    row("菜单栏", "gauge", "菜单栏显示内容", "") {
+                    SettingRow(symbol: "gauge", tint: DS.metric.cpu, title: "菜单栏显示内容", sub: "") {
                         Picker("", selection: $alerts.settings.menuIndicator) {
                             Text("CPU 占用").tag("cpu"); Text("健康分").tag("score")
                             Text("电池图标").tag("battery"); Text("网速").tag("net")
@@ -647,12 +649,13 @@ struct SettingsPage: View {
                         TrioSettings().padding(.leading, 38).padding(.trailing, 12).padding(.vertical, 8)
                     }
                     Hairline().padding(.leading, 38)
-                    row("菜单栏", "square.grid.2x2", "面板快捷操作", "已选 \(panelPrefs.ids.count) 项：" + panelPrefs.selectedActions().map(\.title).joined(separator: "、")) {
+                    SettingRow(symbol: "square.grid.2x2", tint: DS.metric.network, title: "面板快捷操作", sub: "已选 \(panelPrefs.ids.count) 项：" + panelPrefs.selectedActions().map(\.title).joined(separator: "、")) {
                         QuickActionEditMenu { Text("选择…").font(DS.sub(.medium)).foregroundColor(accentText) }
                             .accessibilityIdentifier("set.quickActions")
                     }
-                    Hairline().padding(.leading, 38)
-                    row("启动", "power", "登录时自动启动", "默认关闭") {
+                }
+                InsetGroup(title: "启动与常驻模式") {
+                    SettingRow(symbol: "power", tint: good, title: "登录时自动启动", sub: "默认关闭") {
                         Toggle("", isOn: Binding(get: { ui.login }, set: { loginError = Actions.setLogin($0); ui.login = Actions.loginEnabled }))
                             .toggleStyle(.switch).controlSize(.small).labelsHidden()
                             .accessibilityIdentifier("set.login")
@@ -663,29 +666,29 @@ struct SettingsPage: View {
                             .padding(.leading, 38).padding(.trailing, 8).padding(.vertical, 4)
                     }
                     Hairline().padding(.leading, 38)
-                    row("常驻模式", "sun.max", "常亮", "临时阻止自动息屏，关闭后恢复系统默认") {
+                    SettingRow(symbol: "sun.max", tint: warn, title: "常亮", sub: "临时阻止自动息屏，关闭后恢复系统默认") {
                         Toggle("", isOn: Binding(get: { ka.on }, set: { if $0 != ka.on { ka.toggle() } }))
                             .toggleStyle(.switch).controlSize(.small).labelsHidden().accessibilityIdentifier("set.awake")
                     }
                     Hairline().padding(.leading, 38)
-                    row("常驻模式", "powerplug", "接显示器模式", "插电并连接外接屏时，息屏仍保持网络") {
+                    SettingRow(symbol: "powerplug", tint: DS.metric.battery, title: "接显示器模式", sub: "插电并连接外接屏时，息屏仍保持网络") {
                         Toggle("", isOn: Binding(get: { dock.enabled }, set: { dock.setEnabled($0) }))
                             .toggleStyle(.switch).controlSize(.small).labelsHidden().accessibilityIdentifier("set.dock")
                     }
-                }.padding(6).card()
+                }
                 diagnosticRulesEditor
                 sidebarEditor
-                VStack(spacing: 1) {
-                    row("关于", "info.circle", "Mac 一键优化 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")", "纯本地运行，不上传任何数据") {
+                InsetGroup(title: "关于") {
+                    SettingRow(symbol: "info.circle", tint: accent, title: "Mac 一键优化 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")", sub: "纯本地运行，不上传任何数据") {
                         Button("介绍页") { NSWorkspace.shared.open(URL(string: "https://yostyang.github.io/mac-optimizer/")!) }
                             .buttonStyle(PillButton(filled: false))
                     }
                     Hairline().padding(.leading, 38)
-                    row("关于", "arrow.down.circle", "检查更新", "到 GitHub Releases 下载最新版") {
+                    SettingRow(symbol: "arrow.down.circle", tint: good, title: "检查更新", sub: "到 GitHub Releases 下载最新版") {
                         Button("打开发布页") { NSWorkspace.shared.open(URL(string: "https://github.com/yostyang/mac-optimizer/releases/latest")!) }
                             .buttonStyle(PillButton(filled: false))
                     }
-                }.padding(6).card()
+                }
                 HStack(spacing: 8) {
                     Button("打开菜单栏面板") { if let b = StatusBar.shared.item?.button { StatusBar.shared.show(from: b) } }
                         .buttonStyle(PillButton(filled: false))
@@ -747,72 +750,61 @@ struct SettingsPage: View {
     }
 
     var sidebarEditor: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(L.text("侧栏工具", "Sidebar tools")).font(DS.body(.semibold))
-            Text(L.text("收藏的工具会出现在侧栏顶部。上下箭头只在同一组里调整顺序。设置始终留在最后。", "Favorite tools appear at the top of the sidebar. The arrows reorder a tool inside its own group. Settings stays last."))
-                .font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
-            if !sidebar.layout.favorites.isEmpty {
-                Text(L.text("收藏", "Favorites")).font(DS.cap()).foregroundColor(DS.text.secondary)
-                ForEach(sidebar.layout.favorites, id: \.self) { key in
-                    if let page = SidebarCatalog.page(key) {
+        InsetGroup(
+            title: L.text("侧栏工具", "Sidebar tools"),
+            sub: L.text("收藏的工具会出现在侧栏顶部。上下箭头只在同一组里调整顺序。设置始终留在最后。", "Favorite tools appear at the top of the sidebar. The arrows reorder a tool inside its own group. Settings stays last.")
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                if !sidebar.layout.favorites.isEmpty {
+                    Text(L.text("收藏", "Favorites")).font(DS.cap(.semibold)).foregroundColor(DS.text.secondary)
+                    ForEach(sidebar.layout.favorites, id: \.self) { key in
+                        if let page = SidebarCatalog.page(key) {
+                            HStack(spacing: 8) {
+                                Text(page.title).font(DS.body()).lineLimit(1)
+                                Spacer(minLength: 8)
+                                Button(L.text("上移", "Up")) { sidebar.moveFavorite(key, by: -1) }
+                                    .font(DS.sub()).buttonStyle(.plain)
+                                    .accessibilityIdentifier("sidebar.pinup.\(key)")
+                                Button(L.text("下移", "Down")) { sidebar.moveFavorite(key, by: 1) }
+                                    .font(DS.sub()).buttonStyle(.plain)
+                                    .accessibilityIdentifier("sidebar.pindown.\(key)")
+                            }
+                        }
+                    }
+                    Hairline().padding(.vertical, 2)
+                }
+                ForEach(navGroups.filter { $0 != "设置" }, id: \.self) { group in
+                    Text(group).font(DS.cap(.semibold)).foregroundColor(DS.text.secondary)
+                    ForEach(SidebarCatalog.pages(in: group, layout: sidebar.layout)) { page in
+                        let key = page.id.storageKey
+                        let pinned = sidebar.layout.favorites.contains(key)
                         HStack(spacing: 8) {
                             Text(page.title).font(DS.body()).lineLimit(1)
                             Spacer(minLength: 8)
-                            Button(L.text("上移", "Up")) { sidebar.moveFavorite(key, by: -1) }
+                            Button(pinned ? L.text("已收藏", "Favorited") : L.text("收藏", "Favorite")) { sidebar.toggleFavorite(key) }
                                 .font(DS.sub()).buttonStyle(.plain)
-                                .accessibilityIdentifier("sidebar.pinup.\(key)")
-                            Button(L.text("下移", "Down")) { sidebar.moveFavorite(key, by: 1) }
+                                .accessibilityIdentifier("sidebar.fav.\(key)")
+                            Button(L.text("上移", "Up")) { sidebar.move(key, by: -1) }
                                 .font(DS.sub()).buttonStyle(.plain)
-                                .accessibilityIdentifier("sidebar.pindown.\(key)")
+                                .accessibilityIdentifier("sidebar.up.\(key)")
+                            Button(L.text("下移", "Down")) { sidebar.move(key, by: 1) }
+                                .font(DS.sub()).buttonStyle(.plain)
+                                .accessibilityIdentifier("sidebar.down.\(key)")
                         }
                     }
                 }
             }
-            ForEach(navGroups.filter { $0 != "设置" }, id: \.self) { group in
-                Text(group).font(DS.cap()).foregroundColor(DS.text.secondary)
-                ForEach(SidebarCatalog.pages(in: group, layout: sidebar.layout)) { page in
-                    let key = page.id.storageKey
-                    let pinned = sidebar.layout.favorites.contains(key)
-                    HStack(spacing: 8) {
-                        Text(page.title).font(DS.body()).lineLimit(1)
-                        Spacer(minLength: 8)
-                        Button(pinned ? L.text("已收藏", "Favorited") : L.text("收藏", "Favorite")) { sidebar.toggleFavorite(key) }
-                            .font(DS.sub()).buttonStyle(.plain)
-                            .accessibilityIdentifier("sidebar.fav.\(key)")
-                        Button(L.text("上移", "Up")) { sidebar.move(key, by: -1) }
-                            .font(DS.sub()).buttonStyle(.plain)
-                            .accessibilityIdentifier("sidebar.up.\(key)")
-                        Button(L.text("下移", "Down")) { sidebar.move(key, by: 1) }
-                            .font(DS.sub()).buttonStyle(.plain)
-                            .accessibilityIdentifier("sidebar.down.\(key)")
-                    }
-                }
-            }
+            .padding(.horizontal, 8).padding(.vertical, 6)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar.editor")
-    }
-
-    func row<T: View>(_ group: String, _ symbol: String, _ title: String, _ sub: String, @ViewBuilder trailing: () -> T) -> some View {
-        HStack(spacing: 10) {
-            IconBadge(symbol: symbol, size: 20)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(DS.body())
-                if !sub.isEmpty { Text(sub).font(DS.cap()).foregroundColor(DS.text.secondary) }
-            }
-            Spacer(minLength: 8)
-            trailing()
-        }.padding(.horizontal, 8).frame(minHeight: 44)
     }
 
     /// 2.17：每个快捷键槽位一行（键位徽章 + 录制/清除），注册失败时下面带状态条
     func hotkeyRow(_ slot: HotKeySlot) -> some View {
         let rec = recordingSlot == slot
         return VStack(spacing: 1) {
-            row("键盘", slot.symbol, slot.title, rec ? "按下新的快捷键…（需要 ⌘⌥⌃⇧ 中的至少一个）" : slot.sub) {
+            SettingRow(symbol: slot.symbol, tint: accent, title: slot.title, sub: rec ? "按下新的快捷键…（需要 ⌘⌥⌃⇧ 中的至少一个）" : slot.sub) {
                 HStack(spacing: 8) {
                     Kbd(text: rec ? "…" : slot.label())
                     Button(rec ? "取消" : "录制") { rec ? stop() : start(slot) }

@@ -127,6 +127,7 @@ struct PanelContent: View {
     @ObservedObject var dock = DockMode.shared
     @ObservedObject var trio = TrioModel.shared
     @ObservedObject var prefs = PanelPrefs.shared
+    @ObservedObject var scenes = WorkSceneStore.shared
     @State private var sel = 0
     @State private var more: ProcInfo?
     @State private var showApps = false
@@ -200,6 +201,22 @@ struct PanelContent: View {
             Button { ui.openMain() } label: { Image(systemName: "macwindow").font(DS.body()) }
                 .buttonStyle(.plain).foregroundColor(DS.text.secondary).help("打开主窗口").accessibilityIdentifier("panel.open")
             Menu {
+                Menu("一键工作场景") {
+                    ForEach(WorkSceneID.allCases) { scene in
+                        Button {
+                            _ = scenes.apply(scene)
+                        } label: {
+                            Label(scenes.active == scene ? "✓ \(scene.title)" : scene.title, systemImage: scene.symbol)
+                        }
+                    }
+                    if scenes.undoSnapshot != nil {
+                        Divider()
+                        Button { _ = scenes.undo() } label: {
+                            Label("撤销上次场景切换", systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                }
+                Divider()
                 Picker("菜单栏显示", selection: $alerts.settings.menuIndicator) {
                     Text("CPU 占用").tag("cpu"); Text("健康分").tag("score")
                     Text("电池图标").tag("battery"); Text("网速").tag("net")
