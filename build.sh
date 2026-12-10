@@ -65,7 +65,11 @@ else
 fi
 # 复测可复用同一签名包，但必须核对源码、构建参数与二进制；避免改过代码后误测旧包。
 shasum -a 256 $SRC "$HHELPER" AppIcon.icns Info.plist com.yost.macoptimizer.chargehelper.plist build.sh > build/source.sha256
-printf '%s dev_fast=%s\n' "$SWIFTFLAGS" "${DEV_FAST:-0}" > build/swiftflags.txt
+if [ -n "$DEV_FAST" ]; then
+  printf '%s dev_fast=1\n' "$SWIFTFLAGS" > build/swiftflags.txt
+else
+  printf '%s\n' "$SWIFTFLAGS" > build/swiftflags.txt
+fi
 shasum -a 256 "$A/Contents/MacOS/MacOptimizer" "$A/Contents/MacOS/MacOptimizerChargeHelper" > build/binaries.sha256
 # NODMG=1：只编译签名、不打包 DMG（测试用，受限沙盒里 hdiutil 不可用）
 if [ -n "${NODMG:-}" ]; then echo "完成：build/Mac一键优化.app（跳过 DMG）"; exit 0; fi
