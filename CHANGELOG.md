@@ -2,6 +2,14 @@
 
 更早的版本说明在 `docs/releases/发布说明-*.md`。
 
+## 2.28.0（60）
+
+全应用主页面 100% 统一 `PageScaffold` 骨架并清理旧 `PageScroll`。
+
+- **网络诊断页升级**：`Network/NetView.swift`（`NetworkPage`）升级为 `PageScaffold(spacing: 14, padding: 20)` + `PageHeader`，标签切换与「开始诊断」按钮固定在顶部；同时隐藏诊断详情弹窗的滚动条。
+- **清理旧容器**：移除已无任何调用的旧 `PageScroll` 与 `PageScrollContentHeightKey`（`Shell/main.swift`），全应用所有主页面 100% 统一为 `PageScaffold` 顶部固定 + 局部无滚动条滚动。
+- **零改动特权助手**：全程未改动充电助手源码，升级无需重新授权。
+
 ## 2.27.0（59）
 
 清理预览页原生分组升级与显示器页固定顶栏重构。

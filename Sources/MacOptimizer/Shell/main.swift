@@ -607,35 +607,6 @@ struct ToolPage: View {
 }
 
 // MARK: - 窗口
-/// 页面容器：默认尺寸和最小尺寸下内容都能完整放下（由测试保证），极端情况下才滚动且不显示滚动条
-/// v2.0 滚动渐隐：只有内容高于视口时，才在顶部/底部加渐隐（放得下的页不加）；渐隐是覆盖层，不进滚动文档，不影响 fits 检查。
-struct PageScrollContentHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-struct PageScroll<C: View>: View {
-    @ViewBuilder let content: C
-    @State private var contentHeight: CGFloat = 0
-    @State private var viewportHeight: CGFloat = 0
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .top) {
-                ScrollView(.vertical, showsIndicators: false) {
-                    content.background(GeometryReader { p in Color.clear.preference(key: PageScrollContentHeightKey.self, value: p.size.height) })
-                }
-                .onPreferenceChange(PageScrollContentHeightKey.self) { contentHeight = $0 }
-                .onAppear { viewportHeight = geo.size.height }
-                if CDS.shouldFade(contentHeight: contentHeight, viewportHeight: viewportHeight) {
-                    VStack(spacing: 0) {
-                        LinearGradient(colors: [pageBG, pageBG.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 24)
-                        Spacer()
-                        LinearGradient(colors: [pageBG.opacity(0), pageBG], startPoint: .top, endPoint: .bottom).frame(height: 24)
-                    }.allowsHitTesting(false)
-                }
-            }
-        }
-    }
-}
 enum Layout {
     static let minSize = NSSize(width: 1080, height: 720)
     static let idealSize = NSSize(width: 1180, height: 780)

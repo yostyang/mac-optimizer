@@ -8,34 +8,30 @@ struct NetworkPage: View {
     @ObservedObject var nav = Nav.shared
     @State private var showDetails = false
     var body: some View {
-        PageScroll {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("网络诊断").font(DS.title()).contrastTarget("page.title", .largeText)
-                        Text(nav.netTab == 0 ? "延迟、丢包、DNS 检测与一键修复（只在点击时检测）" : (nav.netTab == 1 ? "下载、上传、三种延迟与抖动，打开即测" : "按应用的真实收发字节，实时与 1 分钟～30 天历史")).font(DS.sub()).foregroundColor(DS.text.secondary)
-                    }
-                    Spacer()
-                    // 双标签放在标题行，不另占一行：v1.7 三张新卡片叠在原诊断页上会超高 277 pt，
-                    // 拆成两页后每页都能在默认/最小窗口里完整放下，不用滚动。
-                    SegmentedTrack {
-                        Button("诊断") { nav.netTab = 0 }.buttonStyle(PillButton(filled: nav.netTab == 0)).accessibilityIdentifier("net.tab.0")
-                        Button("测速") { nav.netTab = 1 }.buttonStyle(PillButton(filled: nav.netTab == 1)).accessibilityIdentifier("net.tab.1")
-                        Button("流量") { nav.netTab = 2 }.buttonStyle(PillButton(filled: nav.netTab == 2)).accessibilityIdentifier("net.tab.2")
-                    }
-                    if nav.netTab == 0 {
-                        Button { nd.run(); dns.refresh(); NetCard.shared.refresh() } label: { Label(nd.running ? "诊断中…" : "开始诊断", systemImage: "stethoscope") }.buttonStyle(PillButton()).disabled(nd.running).accessibilityIdentifier("net.run")
-                    }
+        PageScaffold(spacing: 14, padding: 20) {
+            PageHeader(
+                title: "网络诊断",
+                sub: nav.netTab == 0 ? "延迟、丢包、DNS 检测与一键修复（只在点击时检测）" : (nav.netTab == 1 ? "下载、上传、三种延迟与抖动，打开即测" : "按应用的真实收发字节，实时与 1 分钟～30 天历史")
+            ) {
+                SegmentedTrack {
+                    Button("诊断") { nav.netTab = 0 }.buttonStyle(PillButton(filled: nav.netTab == 0)).accessibilityIdentifier("net.tab.0")
+                    Button("测速") { nav.netTab = 1 }.buttonStyle(PillButton(filled: nav.netTab == 1)).accessibilityIdentifier("net.tab.1")
+                    Button("流量") { nav.netTab = 2 }.buttonStyle(PillButton(filled: nav.netTab == 2)).accessibilityIdentifier("net.tab.2")
                 }
                 if nav.netTab == 0 {
-                    NetworkOverview(showDetails: $showDetails)
-                } else if nav.netTab == 1 {
-                    SpeedTab24()
-                } else {
-                    TrafficTab24()
+                    Button { nd.run(); dns.refresh(); NetCard.shared.refresh() } label: { Label(nd.running ? "诊断中…" : "开始诊断", systemImage: "stethoscope") }.buttonStyle(PillButton()).disabled(nd.running).accessibilityIdentifier("net.run")
                 }
-            }.padding(20)
-        }.onAppear { dns.refresh() }
+            }
+        } details: {
+            if nav.netTab == 0 {
+                NetworkOverview(showDetails: $showDetails)
+            } else if nav.netTab == 1 {
+                SpeedTab24()
+            } else {
+                TrafficTab24()
+            }
+        }
+        .onAppear { dns.refresh() }
         .sheet(isPresented: $showDetails) { diagnosticDetails }
     }
     var diagnosticDetails: some View {
@@ -46,7 +42,7 @@ struct NetworkPage: View {
                 Button("完成") { showDetails = false }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("net.details.close")
             }
             Footnote(text: nd.summary.0)
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 HStack(alignment: .top, spacing: DS.cardGap) {
                     VStack(spacing: DS.cardGap) { pingCard; fixCard }.frame(maxWidth: .infinity)
                     dnsCard.frame(maxWidth: .infinity)
