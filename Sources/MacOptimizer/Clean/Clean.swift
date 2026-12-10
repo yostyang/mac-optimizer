@@ -189,21 +189,16 @@ struct CleanPage: View {
     @State private var tab = 0
     var body: some View {
         // 2.14：标题与扫描按钮固定在顶部，清单局部滚动，底栏固定显示已选汇总和主按钮；清理记录与恢复在「改动与提醒」
-        PageScaffold(spacing: 14, padding: 28) {
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("清理预览").font(DS.title()).contrastTarget("page.title", .largeText)
-                    Text("先扫描出清单，勾选后才动；一律进废纸篓，不直接删除").font(DS.sub()).foregroundColor(DS.text.secondary)
-                }
-                Spacer()
+        PageScaffold(spacing: 14, padding: 20) {
+            PageHeader(title: "清理预览", sub: "先扫描出清单，勾选后才动；一律进废纸篓，不直接删除") {
                 SegmentedTrack {
                     Button("清理") { tab = 0 }.buttonStyle(PillButton(filled: tab == 0)).accessibilityIdentifier("clean.tab.0")
                     Button("卸载应用") { tab = 1 }.buttonStyle(PillButton(filled: tab == 1)).accessibilityIdentifier("clean.tab.1")
                 }
                 if tab == 0 {
-                Button(store.scanning ? "扫描中…" : "开始扫描") { store.scan() }.buttonStyle(PillButton()).disabled(store.scanning || store.trashing).accessibilityIdentifier("clean.scan")
-                Button("找大文件") { store.scanLargeFiles() }.buttonStyle(PillButton(filled: false)).disabled(store.scanning || store.trashing).accessibilityIdentifier("clean.large")
-                if store.scanning { Button("取消") { store.cancelled = true }.buttonStyle(PillButton(filled: false)) }
+                    Button(store.scanning ? "扫描中…" : "开始扫描") { store.scan() }.buttonStyle(PillButton()).disabled(store.scanning || store.trashing).accessibilityIdentifier("clean.scan")
+                    Button("找大文件") { store.scanLargeFiles() }.buttonStyle(PillButton(filled: false)).disabled(store.scanning || store.trashing).accessibilityIdentifier("clean.large")
+                    if store.scanning { Button("取消") { store.cancelled = true }.buttonStyle(PillButton(filled: false)) }
                 }
             }
         } details: {
@@ -212,36 +207,49 @@ struct CleanPage: View {
                 if !store.saveError.isEmpty {
                     StateLine(kind: .failed, text: store.saveError, actions: [.retry { store.saveMeta() }], id: "clean.save.error")
                 }
-                Card(title: "清理清单", icon: "trash") {
-                    if store.items.isEmpty {
-                        if store.scanning { StateLine(kind: .loading, text: "正在扫描缓存、日志、安装包和开发构建产物", id: "clean.state") }
-                        else {
-                            StateLine(kind: store.note.hasPrefix("已移到") ? .done : .empty, text: store.note.isEmpty ? "还没有扫描" : store.note, detail: "点“开始扫描”查看缓存、日志、安装包和开发构建产物；“找大文件”仅查看下载目录；卸载应用和残留在「卸载应用」标签。", id: "clean.state")
-                        }
-                    } else {
-                        ForEach(store.items.indices, id: \.self) { i in
-                            HStack(spacing: 8) {
-                                Toggle("", isOn: $store.items[i].selected).toggleStyle(.switch).controlSize(.small).labelsHidden().disabled(store.trashing)
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Text((store.items[i].path as NSString).lastPathComponent).font(DS.sub(.medium)).lineLimit(1)
-                                    Text(store.items[i].path).font(DS.sub()).foregroundColor(DS.text.secondary).lineLimit(1)
-                                    if let error = store.failures[store.items[i].path] { Text(error).font(DS.sub()).foregroundColor(DS.text.warn).lineLimit(2) }
+                InsetGroup(title: "清理清单", sub: store.items.isEmpty ? "" : "共 \(store.items.count) 项可移至废纸篓，可逐项勾选。") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if store.items.isEmpty {
+                            if store.scanning { StateLine(kind: .loading, text: "正在扫描缓存、日志、安装包和开发构建产物", id: "clean.state") }
+                            else {
+                                StateLine(kind: store.note.hasPrefix("已移到") ? .done : .empty, text: store.note.isEmpty ? "还没有扫描" : store.note, detail: "点“开始扫描”查看缓存、日志、安装包和开发构建产物；“找大文件”仅查看下载目录；卸载应用和残留在「卸载应用」标签。", id: "clean.state")
+                            }
+                        } else {
+                            ForEach(store.items.indices, id: \.self) { i in
+                                if i > 0 { Hairline().padding(.leading, 36) }
+                                HStack(spacing: 8) {
+                                    Toggle("", isOn: $store.items[i].selected).toggleStyle(.switch).controlSize(.small).labelsHidden().disabled(store.trashing)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text((store.items[i].path as NSString).lastPathComponent).font(DS.body(.medium)).lineLimit(1)
+                                        Text(store.items[i].path).font(DS.sub()).foregroundColor(DS.text.secondary).lineLimit(1)
+                                        if let error = store.failures[store.items[i].path] { Text(error).font(DS.sub()).foregroundColor(DS.text.warn).lineLimit(2) }
+                                    }
+                                    Spacer()
+                                    StatusPill(title: store.items[i].category, tint: DS.text.secondary)
+                                    Text(CleanLogic.fmtSize(store.items[i].size)).font(DS.num(13, .medium))
                                 }
-                                Spacer()
-                                Text(store.items[i].category).font(DS.sub()).foregroundColor(DS.text.secondary)
-                                Text(CleanLogic.fmtSize(store.items[i].size)).font(DS.sub(.medium)).monospacedDigit()
+                                .padding(.vertical, 2)
                             }
                         }
                     }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
                 }
-                Card(title: "白名单", icon: "shield") {
-                    HStack(spacing: 8) {
-                        TextField("输入要保护的路径，点添加", text: $newWhite).textFieldStyle(.roundedBorder)
-                        Button("添加白名单") { if store.addWhitelist(newWhite) { newWhite = "" } }.buttonStyle(PillButton(filled: false)).disabled(store.trashing).accessibilityIdentifier("clean.whitelist.add")
+                InsetGroup(title: "白名单", sub: "默认保护：系统目录、/Applications 里的本应用、文稿、桌面、图片、音乐、影片。") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            TextField("输入要保护的路径，点添加", text: $newWhite).textFieldStyle(.roundedBorder)
+                            Button("添加白名单") { if store.addWhitelist(newWhite) { newWhite = "" } }.buttonStyle(PillButton(filled: false)).disabled(store.trashing).accessibilityIdentifier("clean.whitelist.add")
+                        }
+                        if store.whitelist.isEmpty {
+                            StateLine(kind: .empty, text: "暂无自定义白名单", id: "clean.whitelist.state")
+                        } else {
+                            ForEach(Array(store.whitelist.enumerated()), id: \.element) { idx, w in
+                                if idx > 0 { Hairline() }
+                                Text(w).font(DS.sub()).lineLimit(1)
+                            }
+                        }
                     }
-                    Text("默认保护：系统目录、/Applications 里的本应用、文稿、桌面、图片、音乐、影片").font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
-                    if store.whitelist.isEmpty { StateLine(kind: .empty, text: "暂无自定义白名单", id: "clean.whitelist.state") }
-                    ForEach(store.whitelist, id: \.self) { w in Text(w).font(DS.sub()).lineLimit(1) }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
                 }
                 if !store.records.isEmpty {
                     Button { Nav.shared.sel = .changes } label: { Label("清理记录与恢复在「改动与提醒」（\(store.records.count) 条）", systemImage: "arrow.right.circle") }

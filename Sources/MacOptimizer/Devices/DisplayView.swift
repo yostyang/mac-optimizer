@@ -54,34 +54,28 @@ struct DisplayPage: View {
     @State private var tab = 0
     init(colorTab: Bool = false) { _tab = State(initialValue: colorTab ? 1 : 0) }
     var body: some View {
-        PageScroll {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("显示器").font(DS.title()).contrastTarget("page.title", .largeText)
-                        Button("桌面分区") { Nav.shared.sel = .split }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("disp.split")
-                        Text("分辨率、硬件亮度、护眼色温和亮屏时间").font(DS.sub()).foregroundColor(DS.text.secondary)
-                    }
-                    Spacer()
-                    SegmentedTrack {
-                        Button("显示设置") { tab = 0 }.buttonStyle(PillButton(filled: tab == 0)).accessibilityIdentifier("disp.tab.0")
-                        Button("色彩模式") { tab = 1 }.buttonStyle(PillButton(filled: tab == 1)).accessibilityIdentifier("disp.tab.1")
-                    }
-                    if dm.displays.count > 1 {
-                        Picker("", selection: $sel) { ForEach(dm.displays) { Text($0.titleWithKind).tag($0.id) } }.labelsHidden().frame(width: 200)
-                    }
-                    Button { dm.refresh(); dm.probeDDC() } label: { Label(dm.probing ? "读取中…" : "刷新", systemImage: "arrow.clockwise") }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("disp.refresh")
+        PageScaffold(spacing: 14, padding: 20) {
+            PageHeader(title: "显示器", sub: "分辨率、硬件亮度、护眼色温和亮屏时间") {
+                Button("桌面分区") { Nav.shared.sel = .split }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("disp.split")
+                SegmentedTrack {
+                    Button("显示设置") { tab = 0 }.buttonStyle(PillButton(filled: tab == 0)).accessibilityIdentifier("disp.tab.0")
+                    Button("色彩模式") { tab = 1 }.buttonStyle(PillButton(filled: tab == 1)).accessibilityIdentifier("disp.tab.1")
                 }
-                HStack(alignment: .top, spacing: 14) {
-                    if tab == 0 {
-                        VStack(spacing: 10) { modeCard; ddcCard; DockModeCard() }.frame(maxWidth: .infinity)
-                        VStack(spacing: 10) { eyeCard; usageCard }.frame(maxWidth: .infinity)
-                    } else {
-                        colorCard.frame(maxWidth: .infinity)
-                        eyeCard.frame(maxWidth: .infinity)
-                    }
+                if dm.displays.count > 1 {
+                    Picker("", selection: $sel) { ForEach(dm.displays) { Text($0.titleWithKind).tag($0.id) } }.labelsHidden().frame(width: 180)
                 }
-            }.padding(28)
+                Button { dm.refresh(); dm.probeDDC() } label: { Label(dm.probing ? "读取中…" : "刷新", systemImage: "arrow.clockwise") }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("disp.refresh")
+            }
+        } details: {
+            HStack(alignment: .top, spacing: 14) {
+                if tab == 0 {
+                    VStack(spacing: 10) { modeCard; ddcCard; DockModeCard() }.frame(maxWidth: .infinity)
+                    VStack(spacing: 10) { eyeCard; usageCard }.frame(maxWidth: .infinity)
+                } else {
+                    colorCard.frame(maxWidth: .infinity)
+                    eyeCard.frame(maxWidth: .infinity)
+                }
+            }
         }
         .onAppear {
             if dm.displays.isEmpty || !dm.offline { dm.refresh() }
