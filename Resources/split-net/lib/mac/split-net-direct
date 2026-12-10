@@ -1,0 +1,360 @@
+#!/bin/bash
+# split-net-direct: send China IPv4 prefixes via the current LAN gateway so
+# domestic traffic stays direct when a VPN is connected. Overseas destinations
+# keep using the VPN. Adapts to a new network, reboot, or VPN switch, and
+# verifies that routes and DNS actually stuck.
+set -euo pipefail
+
+BASE="/Library/Application Support/split-net"
+PREFIX_FILE="$BASE/cn-ipv4.txt"
+STATE_DIR="/usr/local/var/split-net"
+STATE_GW="$STATE_DIR/gateway"
+LOG_FILE="/Library/Logs/split-net.log"
+LOCK_DIR="/var/run/split-net.lockdir"
+TEST_IP="223.5.5.5"
+DNS1="223.5.5.5"
+DNS2="223.6.6.6"
+
+if [ ! -f "$PREFIX_FILE" ] && [ -f "/Library/Application Support/china-direct/cn-ipv4.txt" ]; then
+  PREFIX_FILE="/Library/Application Support/china-direct/cn-ipv4.txt"
+fi
+
+log() {
+  local ts
+  ts=$(date '+%Y-%m-%d %H:%M:%S')
+  echo "$ts $*" | tee -a "$LOG_FILE" >/dev/null
+  echo "$ts $*" >&2
+}
+
+is_ipv4() {
+  case "$1" in
+    [0-9]*.[0-9]*.[0-9]*.[0-9]*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_utun() {
+  case "$1" in
+    utun*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_vpn_gw() {
+  case "$1" in
+    26.26.26.*) return 0 ;;
+    127.*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# True if $1 (IPv4) is on the same subnet as $2 (iface).
+is_on_link() {
+  local gw="$1" iface="$2"
+  [ -n "$gw" ] && [ -n "$iface" ] || return 1
+  /usr/bin/python3 -c '
+import ipaddress, re, subprocess, sys
+gw, iface = sys.argv[1], sys.argv[2]
+try:
+    out = subprocess.check_output(["/sbin/ifconfig", iface], text=True, stderr=subprocess.DEVNULL)
+except Exception:
+    sys.exit(1)
+m = re.search(r"inet (\d+\.\d+\.\d+\.\d+) netmask 0x([0-9a-fA-F]+)", out)
+if not m:
+    sys.exit(1)
+addr, mask = m.group(1), int(m.group(2), 16)
+prefix = bin(mask).count("1")
+net = ipaddress.ip_network(f"{addr}/{prefix}", strict=False)
+sys.exit(0 if ipaddress.ip_address(gw) in net else 1)
+' "$gw" "$iface"
+}
+
+route_gateway() {
+  route -n get "$1" 2>/dev/null | awk '/gateway: / {print $2; exit}'
+}
+
+iface_for() {
+  route -n get "$1" 2>/dev/null | awk '/interface: / {print $2; exit}'
+}
+
+prefix_count() {
+  if [ -f "$PREFIX_FILE" ]; then
+    grep -cE '^[0-9]' "$PREFIX_FILE" || true
+  else
+    echo 0
+  fi
+}
+
+# Count IPv4 routes whose next hop is $1 (includes the default route if it matches).
+routes_via() {
+  netstat -rn -f inet 2>/dev/null | awk -v g="$1" 'NR>3 && $2==g {c++} END{print c+0}'
+}
+
+# Current LAN gateway and interface. Prefer the live non-VPN default route,
+# then the Wi-Fi (en0) scoped default, then other physical interfaces.
+# Reject a gateway that is not on-link for that interface, so a stale
+# 172.16.0.1 or leftover hotspot address cannot blackhole domestic traffic.
+lan_gateway() {
+  local gw iface cand_gw cand_iface i
+  gw=$(route -n get default 2>/dev/null | awk '/gateway: / {print $2; exit}')
+  iface=$(route -n get default 2>/dev/null | awk '/interface: / {print $2; exit}')
+  if is_ipv4 "$gw" && [ -n "$iface" ] && ! is_utun "$iface" && ! is_vpn_gw "$gw" && is_on_link "$gw" "$iface"; then
+    echo "$gw"
+    return 0
+  fi
+  for i in en0 en1 en2 en3 en4 en5 en6 en7; do
+    cand_gw=$(route -n get -ifscope "$i" default 2>/dev/null | awk '/gateway: / {print $2; exit}')
+    cand_iface=$(route -n get -ifscope "$i" default 2>/dev/null | awk '/interface: / {print $2; exit}')
+    [ -n "$cand_iface" ] || cand_iface="$i"
+    if is_ipv4 "$cand_gw" && ! is_utun "$cand_iface" && ! is_vpn_gw "$cand_gw" && is_on_link "$cand_gw" "$cand_iface"; then
+      echo "$cand_gw"
+      return 0
+    fi
+  done
+  return 1
+}
+
+acquire_lock() {
+  local old
+  if mkdir "$LOCK_DIR" 2>/dev/null; then
+    echo "$$" > "$LOCK_DIR/pid"
+    return 0
+  fi
+  old=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+  if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then
+    log "another split-net run is in progress, skip"
+    return 1
+  fi
+  rm -rf "$LOCK_DIR"
+  mkdir "$LOCK_DIR"
+  echo "$$" > "$LOCK_DIR/pid"
+  return 0
+}
+
+release_lock() {
+  rm -rf "$LOCK_DIR"
+}
+
+# Hardware IPv4 services (skip VPN / disabled). Prints one service name per line.
+ipv4_services() {
+  networksetup -listallnetworkservices 2>/dev/null | tail -n +2 | sed 's/^\*//' | while IFS= read -r svc; do
+    [ -n "$svc" ] || continue
+    case "$svc" in
+      LetsVPN*|VPN*|iPhone*) continue ;;
+    esac
+    case "$svc" in
+      *Proxy*) continue ;;
+    esac
+    networksetup -getinfo "$svc" 2>/dev/null | grep -q "^IP address: [0-9]" || continue
+    printf '%s\n' "$svc"
+  done
+}
+
+dns_is_ali() {
+  local svc="$1" cur
+  cur=$(networksetup -getdnsservers "$svc" 2>/dev/null || true)
+  echo "$cur" | grep -q "$DNS1" && echo "$cur" | grep -q "$DNS2"
+}
+
+ensure_dns() {
+  local svc cur changed=0
+  set +e
+  while IFS= read -r svc; do
+    [ -n "$svc" ] || continue
+    if dns_is_ali "$svc"; then
+      continue
+    fi
+    cur=$(networksetup -getdnsservers "$svc" 2>/dev/null | tr '\n' ' ')
+    if networksetup -setdnsservers "$svc" "$DNS1" "$DNS2" 2>/dev/null; then
+      log "set DNS on $svc to $DNS1 $DNS2 (was: ${cur:-none})"
+      changed=1
+    else
+      log "WARN: failed to set DNS on $svc"
+    fi
+  done <<EOF
+$(ipv4_services)
+EOF
+  if [ "$changed" -eq 1 ]; then
+    dscacheutil -flushcache >/dev/null 2>&1
+    killall -9 mDNSResponder >/dev/null 2>&1
+    killall -9 mDNSResponderHelper >/dev/null 2>&1
+  fi
+  set -e
+  return 0
+}
+
+routes_ok() {
+  local gw="$1" actual count expected
+  actual=$(route_gateway "$TEST_IP" || true)
+  count=$(routes_via "$gw")
+  expected=$(prefix_count)
+  [ -n "$expected" ] || expected=0
+  if [ "$actual" = "$gw" ] && [ "$expected" -gt 0 ] && [ "$count" -ge "$expected" ]; then
+    return 0
+  fi
+  return 1
+}
+
+# Delete then add. "route add" / "route change" can return 0 without moving a
+# stuck next-hop (we have seen 3874 "successes" still pointing at 172.16.0.1).
+apply_routes() {
+  local gw="$1" cidr ok=0 fail=0 actual count expected
+  mkdir -p "$STATE_DIR"
+  expected=$(prefix_count)
+  while IFS= read -r cidr || [ -n "$cidr" ]; do
+    case "$cidr" in
+      ""|\#*) continue ;;
+    esac
+    route -n delete -net "$cidr" >/dev/null 2>&1 || true
+    if route -n add -net "$cidr" "$gw" >/dev/null 2>&1; then
+      ok=$((ok+1))
+    elif route -n change -net "$cidr" "$gw" >/dev/null 2>&1; then
+      ok=$((ok+1))
+    else
+      fail=$((fail+1))
+    fi
+  done < "$PREFIX_FILE"
+  actual=$(route_gateway "$TEST_IP" || true)
+  count=$(routes_via "$gw")
+  if [ "$actual" = "$gw" ] && [ "$count" -ge "$expected" ]; then
+    echo "$gw" > "$STATE_GW"
+    log "verified routes via $gw (added=$ok fail=$fail count=$count expected=$expected actual=$actual)"
+    return 0
+  fi
+  log "VERIFY FAILED: wanted gw=$gw actual=${actual:-none} routes_via_gw=$count expected=$expected added=$ok fail=$fail"
+  return 1
+}
+
+cmd_status() {
+  local gw iface actual count expected dns
+  gw=$(lan_gateway || true)
+  iface=$(iface_for "$TEST_IP" || true)
+  actual=$(route_gateway "$TEST_IP" || true)
+  expected=$(prefix_count)
+  echo "LAN gateway: ${gw:-unknown}"
+  echo "Test $TEST_IP via: ${iface:-unknown} (nexthop ${actual:-none})"
+  echo "Prefix file: $PREFIX_FILE"
+  echo "Prefixes: $expected"
+  if [ -n "$gw" ]; then
+    count=$(routes_via "$gw")
+    echo "Routes via $gw: $count"
+  fi
+  count=$(routes_via "172.16.0.1")
+  if [ "$count" -gt 0 ]; then
+    echo "Routes still stuck on 172.16.0.1: $count"
+  fi
+  dns=$(networksetup -getdnsservers "Wi-Fi" 2>/dev/null | tr '\n' ' ')
+  echo "Wi-Fi DNS: ${dns:-unknown}"
+  if [ -z "$gw" ]; then
+    echo "State: no valid on-link LAN gateway"
+    return 2
+  fi
+  if is_utun "$iface"; then
+    echo "State: domestic test IP still goes through VPN (needs apply)"
+    return 1
+  fi
+  if routes_ok "$gw"; then
+    echo "State: domestic routes verified via $gw"
+    return 0
+  fi
+  echo "State: domestic routes not verified (need apply)"
+  return 1
+}
+
+cmd_apply() {
+  local gw iface actual
+  gw=$(lan_gateway || true)
+  if [ -z "$gw" ]; then
+    log "no valid on-link LAN gateway, skip apply"
+    return 1
+  fi
+  iface=$(iface_for "$TEST_IP" || true)
+  actual=$(route_gateway "$TEST_IP" || true)
+  if [ "$iface" != "" ] && ! is_utun "$iface" && routes_ok "$gw"; then
+    log "already verified via $iface (gw=$gw)"
+    ensure_dns
+    return 0
+  fi
+  log "applying China direct routes via $gw (current $TEST_IP iface=${iface:-none} nexthop=${actual:-none})"
+  if ! apply_routes "$gw"; then
+    return 1
+  fi
+  ensure_dns
+  iface=$(iface_for "$TEST_IP" || true)
+  actual=$(route_gateway "$TEST_IP" || true)
+  log "after apply, $TEST_IP via ${iface:-none} nexthop=${actual:-none}"
+  return 0
+}
+
+cmd_remove() {
+  local cidr ok=0
+  if [ ! -f "$PREFIX_FILE" ]; then
+    log "no prefix file, nothing to remove"
+    return 0
+  fi
+  while IFS= read -r cidr || [ -n "$cidr" ]; do
+    case "$cidr" in
+      ""|\#*) continue ;;
+    esac
+    if route -n delete -net "$cidr" >/dev/null 2>&1; then
+      ok=$((ok+1))
+    fi
+  done < "$PREFIX_FILE"
+  rm -f "$STATE_GW"
+  log "removed $ok China direct routes"
+}
+
+cmd_monitor() {
+  local wait_secs=5 fail_streak=0
+  log "monitor started"
+  mkdir -p "$STATE_DIR"
+  while true; do
+    if acquire_lock; then
+      if cmd_apply; then
+        fail_streak=0
+        wait_secs=5
+      else
+        fail_streak=$((fail_streak+1))
+        if [ "$wait_secs" -lt 60 ]; then
+          wait_secs=$((wait_secs * 2))
+          [ "$wait_secs" -le 60 ] || wait_secs=60
+        fi
+        log "apply failed (streak=$fail_streak), retry in ${wait_secs}s"
+      fi
+      release_lock
+    fi
+    sleep "$wait_secs"
+  done
+}
+
+usage() {
+  echo "usage: split-net-direct {apply|remove|status|monitor}"
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+  apply)
+    acquire_lock || exit 0
+    rc=0
+    cmd_apply || rc=$?
+    release_lock
+    exit "$rc"
+    ;;
+  remove)
+    acquire_lock || exit 1
+    rc=0
+    cmd_remove || rc=$?
+    release_lock
+    exit "$rc"
+    ;;
+  status)
+    cmd_status
+    ;;
+  monitor)
+    cmd_monitor
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac

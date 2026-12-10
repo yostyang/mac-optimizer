@@ -157,6 +157,14 @@ enum CmdIndex {
         out += SplitController.commands(q)
         out += WorkController.shared.commandItems(q)
         out += WorkSceneStore.shared.commandItems(q)
+        if matches(q, "分流 优化 国内直连 海外加速 split-net hosts 阿里DNS") {
+            out.append(CmdItem(id: "action.splitnet", kind: .action, title: "国内直连与海外加速（分流优化）",
+                               subtitle: "一键配置国内直连路由、阿里 DNS 与防污染 Hosts",
+                               symbol: "bolt.shield",
+                               actions: [CmdAction(title: "打开分流优化", hint: "↵", run: {
+                                   Nav.shared.netTab = 3; open(.network)
+                               })]))
+        }
         if matches(q, "设置 快捷键 全局 热键") {
             out.append(CmdItem(id: "action.settings", kind: .action, title: "设置", subtitle: "全局快捷键、菜单栏与启动",
                                symbol: "gearshape", actions: [CmdAction(title: "打开设置", hint: "↵", run: { open(.settings) })]))

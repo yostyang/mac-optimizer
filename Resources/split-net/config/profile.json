@@ -1,0 +1,238 @@
+{
+  "id": "split-net",
+  "title": "国内直连与海外加速",
+  "version": "1.1.0",
+  "updated": "2026-12-03",
+  "region": "CN-Shanghai",
+  "summary": "国内网站走本地网络，海外常用服务走 VPN，并用 hosts 避免 DNS 污染。切换 VPN 后会自动恢复国内直连。",
+  "policy": {
+    "dns": {
+      "servers": [
+        "223.5.5.5",
+        "223.6.6.6"
+      ],
+      "provider": "AliDNS",
+      "apply": true,
+      "notes": "国内解析用阿里 DNS。Google、X、ChatGPT 等容易被污染的域名不依赖公共 DNS，而用下方 hosts 指定。"
+    },
+    "china_direct": {
+      "enabled": true,
+      "test_ip": "223.5.5.5",
+      "list_file": "data/cn-ipv4.txt",
+      "list_url": "https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt",
+      "monitor_interval_seconds": 5,
+      "notes": "把中国大陆 IPv4 网段指向当前局域网网关，不走 VPN。微信、淘宝等国内站点会变快。Google 等海外地址不在此列表中，仍走 VPN。"
+    }
+  },
+  "hosts_groups": [
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "verified": "2026-12-02",
+      "entries": [
+        {
+          "ip": "172.64.155.209",
+          "host": "chatgpt.com"
+        },
+        {
+          "ip": "172.64.155.209",
+          "host": "www.chatgpt.com"
+        }
+      ]
+    },
+    {
+      "id": "muse",
+      "name": "Muse / Meta AI",
+      "verified": "2026-12-02",
+      "entries": [
+        {
+          "ip": "57.144.26.141",
+          "host": "muse.ai"
+        },
+        {
+          "ip": "57.144.26.141",
+          "host": "www.muse.ai"
+        },
+        {
+          "ip": "57.144.26.141",
+          "host": "gateway.meta.ai"
+        },
+        {
+          "ip": "57.144.26.141",
+          "host": "edge-chat.meta.ai"
+        },
+        {
+          "ip": "57.144.26.141",
+          "host": "edge-chat-latest.meta.ai"
+        },
+        {
+          "ip": "57.144.26.141",
+          "host": "agent.meta.ai"
+        },
+        {
+          "ip": "57.144.26.141",
+          "host": "auth.meta.com"
+        },
+        {
+          "ip": "57.144.26.141",
+          "host": "shortwave.meta.ai"
+        }
+      ]
+    },
+    {
+      "id": "discord",
+      "name": "Discord",
+      "verified": "2026-12-02",
+      "entries": [
+        {
+          "ip": "162.159.128.233",
+          "host": "discord.com"
+        },
+        {
+          "ip": "162.159.128.233",
+          "host": "www.discord.com"
+        },
+        {
+          "ip": "162.159.128.233",
+          "host": "updates.discord.com"
+        },
+        {
+          "ip": "162.159.128.233",
+          "host": "status.discord.com"
+        },
+        {
+          "ip": "162.159.129.233",
+          "host": "discordapp.com"
+        },
+        {
+          "ip": "162.159.130.233",
+          "host": "cdn.discordapp.com"
+        },
+        {
+          "ip": "162.159.135.234",
+          "host": "gateway.discord.gg"
+        },
+        {
+          "ip": "162.159.135.234",
+          "host": "discord.gg"
+        },
+        {
+          "ip": "104.18.52.172",
+          "host": "dl.discordapp.net"
+        },
+        {
+          "ip": "162.159.128.232",
+          "host": "media.discordapp.net"
+        },
+        {
+          "ip": "34.126.226.51",
+          "host": "stable.dl2.discordapp.net"
+        }
+      ]
+    },
+    {
+      "id": "google",
+      "name": "Google / Gemini",
+      "verified": "2026-12-02",
+      "entries": [
+        {
+          "ip": "142.251.150.119",
+          "host": "www.google.com"
+        },
+        {
+          "ip": "4.155.151.56",
+          "host": "gemini.google.com"
+        },
+        {
+          "ip": "142.251.151.120",
+          "host": "www.gstatic.com"
+        },
+        {
+          "ip": "142.251.151.120",
+          "host": "ssl.gstatic.com"
+        },
+        {
+          "ip": "142.250.69.163",
+          "host": "fonts.gstatic.com"
+        }
+      ]
+    },
+    {
+      "id": "x",
+      "name": "X / Twitter",
+      "verified": "2026-12-02",
+      "entries": [
+        {
+          "ip": "162.159.140.229",
+          "host": "x.com"
+        },
+        {
+          "ip": "162.159.140.229",
+          "host": "www.x.com"
+        },
+        {
+          "ip": "162.159.140.229",
+          "host": "twitter.com"
+        },
+        {
+          "ip": "162.159.140.229",
+          "host": "www.twitter.com"
+        },
+        {
+          "ip": "162.159.140.229",
+          "host": "mobile.twitter.com"
+        },
+        {
+          "ip": "162.159.140.229",
+          "host": "api.x.com"
+        },
+        {
+          "ip": "162.159.140.229",
+          "host": "api.twitter.com"
+        },
+        {
+          "ip": "162.159.140.229",
+          "host": "pro.x.com"
+        },
+        {
+          "ip": "162.159.140.229",
+          "host": "t.co"
+        },
+        {
+          "ip": "104.18.37.127",
+          "host": "pbs.twimg.com"
+        },
+        {
+          "ip": "104.18.36.146",
+          "host": "video.twimg.com"
+        },
+        {
+          "ip": "199.232.144.159",
+          "host": "abs.twimg.com"
+        },
+        {
+          "ip": "199.232.144.159",
+          "host": "ton.twimg.com"
+        },
+        {
+          "ip": "104.18.19.80",
+          "host": "grok.x.ai"
+        },
+        {
+          "ip": "104.16.251.55",
+          "host": "api.grok.com"
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "Wi-Fi DNS 被清空或被改走后，会恢复为阿里 DNS（223.5.5.5、223.6.6.6）。",
+    "只使用当前在线网卡上、和本机地址同一网段的网关，避免把流量指到已经失效的 172.16.0.1 或上一个热点的地址。",
+    "换网络、重启或切换 VPN 后，会按当时局域网的真实网关重新写入国内直连，并核对探测地址的下一跳是否真的改成功；只报告成功但路由仍指到失效网关时会重写。",
+    "Claude 的问题主要不是 DNS 污染，本配置未加入 Claude 的 hosts。",
+    "hosts 地址会随时间变化，若某个服务再次打不开，需要重新探测后再更新 config/profile.json。",
+    "本工具不修改 VPN 软件本身，只做系统 DNS、hosts 和国内直连路由。访问海外站点仍然需要可用的 VPN。",
+    "首次应用需要管理员权限，大约 20 到 30 秒。",
+    "Antigravity / Gemini Code Assist 的定位限制（LOCATION_NOT_ELIGIBLE、Detected location: CN）不能靠 hosts 或分流解决，需要 VPN 出口在支持地区。部分云厂商美国 IP 会被误标成 CN；2026-12-02 在东京 AWS 出口上已恢复。Gemini 网页能用并不代表 Antigravity 能用。本工具不修改 VPN 节点。"
+  ]
+}

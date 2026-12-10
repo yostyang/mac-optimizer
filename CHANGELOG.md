@@ -2,6 +2,14 @@
 
 更早的版本说明在 `docs/releases/发布说明-*.md`。
 
+## 2.29.0（61）
+
+网络页新增「分流优化（split-net）」一键国内直连与海外加速。
+
+- **国内直连与海外加速（split-net 1.1.0）**：在「网络诊断 › 分流优化」标签与全局命令面板（`⌥Space` 搜「分流」）集成国内 IPv4 直连路由（chnroutes2）、阿里 DNS（`223.5.5.5 / 223.6.6.6`）与防污染海外 Hosts（ChatGPT、Muse/Meta AI、Discord、Google/Gemini、X/Twitter）。
+- **免权限状态探测 + 管理员一键应用/卸载**：打开标签页即只读检测后台守护（`local.split-net`）、国内探测路由（`223.5.5.5`）、托管 Hosts 条目数与 Wi-Fi DNS；点击「一键应用优化」或「一键卸载还原」时弹出系统管理员授权，自动备份/恢复原 hosts 与 DNS 并写入改动记录；支持导出可自定义编辑的 `profile.json` 副本，不破坏应用签名。
+- **工程与验证**：新增 `Network/SplitNet.swift` 与 `V229Tests.swift`（14 项断言），打包 `Resources/split-net/` 至 App 资源目录，全程未改动充电助手源码。
+
 ## 2.28.0（60）
 
 全应用主页面 100% 统一 `PageScaffold` 骨架并清理旧 `PageScroll`。

@@ -84,6 +84,7 @@ final class AppEnvironment: ObservableObject {
     let operations: OperationFeedback
     let rules: DiagnosticRulesStore
     let scenes: WorkSceneStore
+    let splitNet: SplitNetStore
 
     init(
         monitor: Monitor = .shared,
@@ -116,7 +117,8 @@ final class AppEnvironment: ObservableObject {
         cleanStats: CleanStats = .shared,
         operations: OperationFeedback = .shared,
         rules: DiagnosticRulesStore = .shared,
-        scenes: WorkSceneStore = .shared
+        scenes: WorkSceneStore = .shared,
+        splitNet: SplitNetStore = .shared
     ) {
         self.monitor = monitor
         self.nav = nav
@@ -149,5 +151,6 @@ final class AppEnvironment: ObservableObject {
         self.operations = operations
         self.rules = rules
         self.scenes = scenes
+        self.splitNet = splitNet
     }
 }

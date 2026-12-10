@@ -11,12 +11,13 @@ struct NetworkPage: View {
         PageScaffold(spacing: 14, padding: 20) {
             PageHeader(
                 title: "网络诊断",
-                sub: nav.netTab == 0 ? "延迟、丢包、DNS 检测与一键修复（只在点击时检测）" : (nav.netTab == 1 ? "下载、上传、三种延迟与抖动，打开即测" : "按应用的真实收发字节，实时与 1 分钟～30 天历史")
+                sub: nav.netTab == 0 ? "延迟、丢包、DNS 检测与一键修复（只在点击时检测）" : (nav.netTab == 1 ? "下载、上传、三种延迟与抖动，打开即测" : (nav.netTab == 2 ? "按应用的真实收发字节，实时与 1 分钟～30 天历史" : "国内直连路由、阿里 DNS 与防污染 Hosts 一键配置与卸载"))
             ) {
                 SegmentedTrack {
                     Button("诊断") { nav.netTab = 0 }.buttonStyle(PillButton(filled: nav.netTab == 0)).accessibilityIdentifier("net.tab.0")
                     Button("测速") { nav.netTab = 1 }.buttonStyle(PillButton(filled: nav.netTab == 1)).accessibilityIdentifier("net.tab.1")
                     Button("流量") { nav.netTab = 2 }.buttonStyle(PillButton(filled: nav.netTab == 2)).accessibilityIdentifier("net.tab.2")
+                    Button("分流优化") { nav.netTab = 3 }.buttonStyle(PillButton(filled: nav.netTab == 3)).accessibilityIdentifier("net.tab.3")
                 }
                 if nav.netTab == 0 {
                     Button { nd.run(); dns.refresh(); NetCard.shared.refresh() } label: { Label(nd.running ? "诊断中…" : "开始诊断", systemImage: "stethoscope") }.buttonStyle(PillButton()).disabled(nd.running).accessibilityIdentifier("net.run")
@@ -27,8 +28,10 @@ struct NetworkPage: View {
                 NetworkOverview(showDetails: $showDetails)
             } else if nav.netTab == 1 {
                 SpeedTab24()
-            } else {
+            } else if nav.netTab == 2 {
                 TrafficTab24()
+            } else {
+                SplitNetTab()
             }
         }
         .onAppear { dns.refresh() }

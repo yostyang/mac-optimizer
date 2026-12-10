@@ -46,6 +46,7 @@ else
 fi
 A="build/Mac一键优化.app"; rm -rf build; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources" "$A/Contents/Library/LaunchDaemons"
 cp MacOptimizer MacOptimizerChargeHelper "$A/Contents/MacOS/"; cp com.yost.macoptimizer.chargehelper.plist "$A/Contents/Library/LaunchDaemons/"; cp AppIcon.icns "$A/Contents/Resources/"; cp Info.plist "$A/Contents/"
+if [ -d Resources/split-net ]; then cp -R Resources/split-net "$A/Contents/Resources/split-net"; chmod 755 "$A/Contents/Resources/split-net/lib/mac/apply.sh" "$A/Contents/Resources/split-net/lib/mac/uninstall.sh" "$A/Contents/Resources/split-net/lib/mac/split-net-direct"; fi
 # 仓库在 iCloud 同步的「文稿」目录里时，文件提供程序会给包目录加 FinderInfo 扩展属性，codesign 会拒签；签名前清掉
 xattr -cr "$A" 2>/dev/null || true
 # 固定自签名证书：登录项、通知授权在更新后保持有效；没有证书时退回临时签名
