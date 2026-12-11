@@ -26,6 +26,13 @@ enum DS {
 
     // 圆角只保留 3 种
     enum r { static let card: CGFloat = 12; static let control: CGFloat = 6; static let pill: CGFloat = 999 }
+    // 2.31 图标尺寸语义令牌（4 档统一，取代散落的硬编码尺寸）
+    enum Icon {
+        static let inline: CGFloat = 14
+        static let nav: CGFloat = 16
+        static let badge: CGFloat = 24
+        static let hero: CGFloat = 32
+    }
     static let cardPadding: CGFloat = 16
     static let cardGap: CGFloat = 12
     /// 菜单栏面板里的指标卡、电池宽卡和主窗口紧凑 Tile 的内边距（更紧凑的一档）
@@ -300,20 +307,42 @@ struct Vibrancy: View {
     }
 }
 
-// MARK: - 图标：彩色小方块 + 白色 SF Symbol
+// MARK: - 图标：2.31 原生分层轻透风（14% 浅底 + 分层实色符号；选中态切纯白）
 struct IconBadge: View {
     let symbol: String
     var tint: Color = accent
-    var size: CGFloat = 22
+    var size: CGFloat = DS.Icon.badge
     var selected = false
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            .fill(selected ? AnyShapeStyle(Color.white.opacity(0.22)) : AnyShapeStyle(tint))
+        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+        shape
+            .fill(selected ? AnyShapeStyle(Color.white.opacity(0.22)) : AnyShapeStyle(tint.opacity(0.14)))
             .frame(width: size, height: size)
+            .overlay(
+                shape.strokeBorder(selected ? Color.white.opacity(0.18) : tint.opacity(0.20), lineWidth: 0.75)
+            )
             .overlay(Image(systemName: symbol)
-                .font(.system(size: size * 0.5, weight: .semibold))   // 图标：随方块尺寸计算
-                .foregroundColor(.white))
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: size * 0.54, weight: .semibold))   // 图标：随方块尺寸计算
+                .foregroundColor(selected ? .white : DS.text.tone(tint)))
             .accessibilityHidden(true)
+    }
+}
+
+/// 侧栏品牌图标：直接使用真实 AppIcon，与 Dock 图标保持 100% 一致
+struct AppBrandIcon: View {
+    var size: CGFloat = 28
+    var body: some View {
+        if let app = NSApp, let img = app.applicationIconImage {
+            Image(nsImage: img)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+                .accessibilityHidden(true)
+        } else {
+            IconBadge(symbol: "speedometer", tint: accent, size: size)
+        }
     }
 }
 
@@ -509,7 +538,7 @@ struct EmptyState: View {
     let symbol: String; let title: String; var sub: String = ""
     var body: some View {
         VStack(spacing: 6) {
-            IconBadge(symbol: symbol, tint: good, size: 34)
+            IconBadge(symbol: symbol, tint: good, size: DS.Icon.hero)
             Text(title).font(DS.body(.medium)).contrastTarget("empty.title")
             if !sub.isEmpty { Text(sub).font(DS.sub()).foregroundColor(DS.text.secondary).contrastTarget("empty.sub") }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -550,7 +579,7 @@ struct SettingRow<Trailing: View>: View {
     }
     var body: some View {
         HStack(spacing: 10) {
-            IconBadge(symbol: symbol, tint: tint, size: 22)
+            IconBadge(symbol: symbol, tint: tint, size: DS.Icon.badge)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(DS.body(.medium))
                 if !sub.isEmpty {

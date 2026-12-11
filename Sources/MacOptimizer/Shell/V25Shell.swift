@@ -15,7 +15,7 @@ let navGroups = ["状态", "日常控制", "整理与恢复", "全部工具", "�
 
 let navPages: [NavPage] = [
     NavPage(id: .overview, icon: "square.grid.2x2", title: "概览", sub: "卡不卡、为什么、怎么处理", group: "状态"),
-    NavPage(id: .monitor, icon: "waveform.path.ecg.rectangle", title: "实时监控", sub: "CPU、内存、磁盘、网络", group: "状态"),
+    NavPage(id: .monitor, icon: "waveform.path.ecg", title: "实时监控", sub: "CPU、内存、磁盘、网络", group: "状态"),
     NavPage(id: .battery, icon: "battery.75", title: "电池", sub: "健康、耗电与充电上限", group: "状态"),
     NavPage(id: .display, icon: "display", title: "显示器", sub: "亮度、场景与分辨率", group: "日常控制"),
     NavPage(id: .network, icon: "network", title: "网络诊断", sub: "延迟、DNS 与测速", group: "日常控制"),
@@ -27,7 +27,7 @@ let navPages: [NavPage] = [
     NavPage(id: .tool(.browsers), icon: "globe", title: "浏览器", sub: "同时开太多浏览器会拖慢系统", group: "全部工具"),
     NavPage(id: .tool(.spotlight), icon: "magnifyingglass", title: "Spotlight", sub: "索引卡住时一键重启", group: "全部工具"),
     NavPage(id: .tool(.virtualMachines), icon: "shippingbox", title: "虚拟机", sub: "Claude 等应用的后台虚拟机", group: "全部工具"),
-    NavPage(id: .tool(.vpn), icon: "shield.lefthalf.filled", title: "网络与 VPN", sub: "多个 VPN 同时运行会互相冲突", group: "全部工具"),
+    NavPage(id: .tool(.vpn), icon: "lock.shield", title: "网络与 VPN", sub: "多个 VPN 同时运行会互相冲突", group: "全部工具"),
     NavPage(id: .tool(.displayPerformance), icon: "rectangle.on.rectangle", title: "显示性能", sub: "减轻大屏幕的渲染负担", group: "全部工具"),
     NavPage(id: .settings, icon: "gearshape", title: "设置", sub: "全局快捷键、菜单栏与启动", group: "设置"),
 ]
@@ -63,7 +63,7 @@ enum QuickActionList {
             QuickAction(id: "act.awake", symbol: ka.on ? "sun.max.fill" : "sun.max", title: "常亮",
                         hint: "防止息屏", isOn: { ka.on },
                         stateLabel: { ka.on ? "已开启" : "关闭" }, run: { ka.toggle() }),
-            QuickAction(id: "act.clean", symbol: "sparkles.rectangle.stack", title: "擦屏", hint: "Esc 退出",
+            QuickAction(id: "act.clean", symbol: "sparkles", title: "擦屏", hint: "Esc 退出",
                         isOn: { false }, stateLabel: { "" }, run: { Overlay.cleanScreen() }),
             QuickAction(id: "act.charge", symbol: "battery.75", title: "充电上限",
                         hint: cc.phase == .ready ? "\(cc.st.settings.limit)%" : "需安装助手",
@@ -185,7 +185,7 @@ enum CmdIndex {
                 acts.append(CmdAction(title: "复制 PID \(p.pid)", run: { NSPasteboard.general.clearContents(); NSPasteboard.general.setString("\(p.pid)", forType: .string) }))
                 return CmdItem(id: "proc.\(p.pid)", kind: .process, title: p.name,
                                subtitle: String(format: "内存 %@ · PID %d", Fmt.mem(p.memMB), p.pid),
-                               symbol: "gearshape", tint: Color(nsColor: .secondaryLabelColor),
+                               symbol: "app.dashed", tint: Color(nsColor: .secondaryLabelColor),
                                actions: acts)
             }
     }
@@ -353,9 +353,11 @@ struct Sidebar: View {
         return Button { sel = p.id } label: {
             HStack(spacing: 8) {
                 Image(systemName: p.icon)
+                    .symbolRenderingMode(.hierarchical)
+                    .symbolVariant(on ? .fill : .none)
                     .font(DS.body(.medium))
                     .foregroundColor(on ? accentText : DS.text.secondary)
-                    .frame(width: 16)
+                    .frame(width: DS.Icon.nav)
                 Text(p.title).font(DS.body(on ? .medium : .regular))
                     .foregroundColor(on ? .primary : DS.text.secondary)
                     .contrastTarget(on ? "sidebar.item.selected" : "sidebar.item")
@@ -371,7 +373,7 @@ struct Sidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
-                IconBadge(symbol: "speedometer", tint: accent, size: 26)
+                AppBrandIcon(size: 28)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Mac 一键优化").font(DS.body(.semibold))
                     Text("让 Mac 重新轻快").font(DS.cap()).foregroundColor(DS.text.secondary)

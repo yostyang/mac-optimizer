@@ -2,6 +2,14 @@
 
 更早的版本说明在 `docs/releases/发布说明-*.md`。
 
+## 2.31.0（64）
+
+图标体系全面统一（原生分层轻透风 + 4 档规范尺寸 + 真实 AppIcon 品牌标）。
+
+- **设计令牌与轻透分层徽章**：`Shell/V25Design.swift` 新增 `DS.Icon` 4 档语义尺寸（`inline 14 / nav 16 / badge 24 / hero 32`）；`IconBadge` 升级为「14% 轻透色底 + 细描边 + `.hierarchical` 分层实色符号」（选中态自动切为纯白高对比），`SettingRow` 与 `EmptyState` 统一采用规范尺寸。
+- **品牌标与侧栏符号校准**：新增 `AppBrandIcon`，侧栏左上角改用真实 `AppIcon` 与 Dock 保持一致；侧栏启用 `.hierarchical` 与「未选中线框 → 选中 `.fill` 实心」状态切换；校准 `waveform.path.ecg`、`lock.shield`、`sparkles` 与进程占位 `app.dashed`，消除风格混搭与语义撞车。
+- **验证**：新增 `V231Tests.swift`（5 项断言），全仓库 `-strict-concurrency=complete` 0 错误 0 告警，未改动充电助手源码。
+
 ## 2.30.0（62）
 
 分流优化运维闭环与菜单栏直达入口。

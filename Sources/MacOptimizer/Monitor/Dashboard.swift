@@ -303,7 +303,7 @@ struct ProcList: View {
                 let on = selection == i
                 HStack(spacing: 8) {
                     if let ic = IconCache.icon(p.id) { Image(nsImage: ic).resizable().frame(width: 16, height: 16) }
-                    else { IconBadge(symbol: "gearshape", tint: Color(nsColor: .secondaryLabelColor), size: 16, selected: on) }
+                    else { IconBadge(symbol: "app.dashed", tint: Color(nsColor: .secondaryLabelColor), size: DS.Icon.nav, selected: on) }
                     Text(p.name).font(DS.sub()).lineLimit(1).foregroundColor(on ? DS.text.onSelection : .primary).contrastTarget(on ? "proc.name.selected" : "proc.name")
                     Spacer(minLength: 4)
                     Text(String(format: "%.1f%%", p.cpu)).font(DS.num(12, .medium))

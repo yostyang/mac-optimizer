@@ -184,6 +184,7 @@ enum MOTests {
         V222Tests.tests()
         V224Tests.tests()
         V229Tests.tests()
+        V231Tests.tests()
         sec("持久化")
         let d = UserDefaults(suiteName: "mo-selftest")!; d.removePersistentDomain(forName: "mo-selftest")
         var bs = BatterySettings(); bs.alertsOn = true; bs.lowThresholds = [3, 20, 80]; bs.sounds["low"] = "Funk"; bs.save(d)

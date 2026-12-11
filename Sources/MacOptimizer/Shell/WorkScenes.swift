@@ -177,7 +177,7 @@ struct WorkScenesStrip: View {
                     let on = store.active == scene
                     Button { _ = store.apply(scene) } label: {
                         HStack(spacing: 8) {
-                            IconBadge(symbol: scene.symbol, tint: scene.tint, size: 22, selected: on)
+                            IconBadge(symbol: scene.symbol, tint: scene.tint, size: DS.Icon.badge, selected: on)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(scene.title).font(DS.body(.medium))
                                     .foregroundColor(on ? DS.text.onSelection : .primary)
