@@ -270,21 +270,21 @@ enum Loaders {
 // MARK: - 视觉风格（v2.5：中性灰阶 + 品牌紫）
 // 品牌紫取自 App 图标那道弧线（浅色 #6B5CFA，深色提亮到 #7C6BFF，保证深色下按钮底色仍压得住白字）。
 // 文字用的紫单独一档：深色下用更浅的 #A99BFF，避免对比度不足。
-let accent = dyn(NSColor(srgbRed: 0.42, green: 0.36, blue: 0.98, alpha: 1),
-                 NSColor(srgbRed: 0.486, green: 0.42, blue: 1.0, alpha: 1))
-let accentText = dyn(NSColor(srgbRed: 0.357, green: 0.294, blue: 0.910, alpha: 1),
-                     NSColor(srgbRed: 0.663, green: 0.608, blue: 1.0, alpha: 1))
+let accent = dyn(NSColor(srgbRed: 0x6E / 255.0, green: 0x5B / 255.0, blue: 0xFF / 255.0, alpha: 1),
+                 NSColor(srgbRed: 0x91 / 255.0, green: 0x82 / 255.0, blue: 0xFF / 255.0, alpha: 1))
+let accentText = dyn(NSColor(srgbRed: 0x5B / 255.0, green: 0x4B / 255.0, blue: 0xE8 / 255.0, alpha: 1),
+                     NSColor(srgbRed: 0xB4 / 255.0, green: 0xA8 / 255.0, blue: 1.0, alpha: 1))
 /// 青蓝色只留给图表的数据线，不再和品牌紫抢眼
-let accent2 = dyn(NSColor(srgbRed: 0.18, green: 0.70, blue: 0.96, alpha: 1),
-                  NSColor(srgbRed: 0.30, green: 0.76, blue: 1.0, alpha: 1))
-/// 状态色单独一套：绿 / 橙 / 红只表示正常、注意、危险
+let accent2 = dyn(NSColor(srgbRed: 0.14, green: 0.72, blue: 0.96, alpha: 1),
+                  NSColor(srgbRed: 0.34, green: 0.80, blue: 1.0, alpha: 1))
+/// 状态色单独一套：绿 / 橙 / 红只表示正常、注意、危险（浅色同时满足 ≥3:1 图形对比度，深色高明度清亮）
 /// 2.16 N2：AppKit 绘制（菜单栏电池、合并图标）与 SwiftUI 共用同一组状态图形色
-let goodNS = dynNS(NSColor(srgbRed: 0.055, green: 0.624, blue: 0.431, alpha: 1),
-                   NSColor(srgbRed: 0.204, green: 0.827, blue: 0.600, alpha: 1))
-let warnNS = dynNS(NSColor(srgbRed: 0.698, green: 0.416, blue: 0.0, alpha: 1),
-                   NSColor(srgbRed: 1.0, green: 0.702, blue: 0.251, alpha: 1))
-let badNS = dynNS(NSColor(srgbRed: 0.851, green: 0.231, blue: 0.231, alpha: 1),
-                  NSColor(srgbRed: 1.0, green: 0.420, blue: 0.420, alpha: 1))
+let goodNS = dynNS(NSColor(srgbRed: 0x09 / 255.0, green: 0x92 / 255.0, blue: 0x68 / 255.0, alpha: 1),
+                   NSColor(srgbRed: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0, alpha: 1))
+let warnNS = dynNS(NSColor(srgbRed: 0xC2 / 255.0, green: 0x6A / 255.0, blue: 0x00 / 255.0, alpha: 1),
+                   NSColor(srgbRed: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0, alpha: 1))
+let badNS = dynNS(NSColor(srgbRed: 0xE0 / 255.0, green: 0x31 / 255.0, blue: 0x31 / 255.0, alpha: 1),
+                  NSColor(srgbRed: 0xFB / 255.0, green: 0x71 / 255.0, blue: 0x85 / 255.0, alpha: 1))
 let good = Color(nsColor: goodNS)
 let warn = Color(nsColor: warnNS)
 let bad = Color(nsColor: badNS)

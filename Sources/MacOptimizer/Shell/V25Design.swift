@@ -8,19 +8,19 @@ import AppKit
 private let statusGood = good, statusWarn = warn, statusBad = bad
 
 enum DS {
-    // 表面：中性灰阶。浅色偏白，深色接近图标的深蓝黑，不再大面积铺紫。
-    static let window = dyn(NSColor(srgbRed: 0.949, green: 0.949, blue: 0.961, alpha: 1),
-                            NSColor(srgbRed: 0.086, green: 0.086, blue: 0.165, alpha: 1))   // #F2F2F5 / #16162A
+    // 2.32 表面提亮与深色层级扶正：浅色通透冷白；深色告别死黑，严格遵循 sidebar < window < card < raised 正向明度阶梯
+    static let window = dyn(NSColor(srgbRed: 0xF6 / 255.0, green: 0xF7 / 255.0, blue: 0xFB / 255.0, alpha: 1),
+                            NSColor(srgbRed: 0x1D / 255.0, green: 0x1F / 255.0, blue: 0x2E / 255.0, alpha: 1))   // #F6F7FB / #1D1F2E
     static let card = dyn(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1),
-                          NSColor(srgbRed: 0.067, green: 0.071, blue: 0.118, alpha: 1))      // #FFFFFF / #11121E
-    static let raised = dyn(NSColor(srgbRed: 0.980, green: 0.980, blue: 0.988, alpha: 1),
-                            NSColor(srgbRed: 0.149, green: 0.149, blue: 0.243, alpha: 1))    // #FAFAFC / #26263E
-    static let sidebar = dyn(NSColor(srgbRed: 0.965, green: 0.965, blue: 0.976, alpha: 1),
-                             NSColor(srgbRed: 0.075, green: 0.075, blue: 0.149, alpha: 1))   // #F6F6F9 / #131326
-    // 描边：卡片用 1px 细线，不再用阴影
-    static let border = dyn(NSColor.black.withAlphaComponent(0.08), NSColor.white.withAlphaComponent(0.09))
-    static let borderStrong = dyn(NSColor.black.withAlphaComponent(0.14), NSColor.white.withAlphaComponent(0.16))
-    static let separator = dyn(NSColor.black.withAlphaComponent(0.06), NSColor.white.withAlphaComponent(0.07))
+                          NSColor(srgbRed: 0x25 / 255.0, green: 0x28 / 255.0, blue: 0x3B / 255.0, alpha: 1))      // #FFFFFF / #25283B
+    static let raised = dyn(NSColor(srgbRed: 0xFA / 255.0, green: 0xFB / 255.0, blue: 0xFD / 255.0, alpha: 1),
+                            NSColor(srgbRed: 0x2D / 255.0, green: 0x30 / 255.0, blue: 0x46 / 255.0, alpha: 1))    // #FAFBFD / #2D3046
+    static let sidebar = dyn(NSColor(srgbRed: 0xF1 / 255.0, green: 0xF2 / 255.0, blue: 0xF8 / 255.0, alpha: 1),
+                             NSColor(srgbRed: 0x19 / 255.0, green: 0x1B / 255.0, blue: 0x28 / 255.0, alpha: 1))   // #F1F2F8 / #191B28
+    // 描边：卡片用 1px 细线，深色略提亮以勾勒卡片轮廓
+    static let border = dyn(NSColor.black.withAlphaComponent(0.075), NSColor.white.withAlphaComponent(0.105))
+    static let borderStrong = dyn(NSColor.black.withAlphaComponent(0.14), NSColor.white.withAlphaComponent(0.18))
+    static let separator = dyn(NSColor.black.withAlphaComponent(0.06), NSColor.white.withAlphaComponent(0.08))
     static let hover = dyn(NSColor.black.withAlphaComponent(0.04), NSColor.white.withAlphaComponent(0.05))
     static let press = dyn(NSColor.black.withAlphaComponent(0.07), NSColor.white.withAlphaComponent(0.08))
 
@@ -45,18 +45,18 @@ enum DS {
     // 图标、圆环、曲线、进度条继续用 accent / good / warn / bad；小字一律用这里的令牌。
     // 取值按 WCAG sRGB 相对亮度计算，浅深两套在 window / card / raised / sidebar 上都 ≥ 4.5:1（见 V212Tests）。
     enum text {
-        /// 次级文字：说明、单位、列头、角标。浅色不再用半透明黑（约 3.9:1），改为不透明 #62626E
+        /// 次级文字：说明、单位、列头、角标。浅色固定 #62626E，深色随提亮卡片同步升至 #B4B7C9（全部 ≥ 4.55:1）
         static let secondary = dyn(NSColor(srgbRed: 0x62 / 255.0, green: 0x62 / 255.0, blue: 0x6E / 255.0, alpha: 1),
-                                   NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xB0 / 255.0, alpha: 1))   // #62626E / #A1A1B0
-        /// 正常 / 完成的文字（浅色加深；深色沿用 good）
+                                   NSColor(srgbRed: 0xB4 / 255.0, green: 0xB7 / 255.0, blue: 0xC9 / 255.0, alpha: 1))   // #62626E / #B4B7C9
+        /// 正常 / 完成的文字
         static let good = dyn(NSColor(srgbRed: 0x08 / 255.0, green: 0x74 / 255.0, blue: 0x4F / 255.0, alpha: 1),
-                              NSColor(srgbRed: 0.204, green: 0.827, blue: 0.600, alpha: 1))                              // #08744F / #34D399
+                              NSColor(srgbRed: 0x4A / 255.0, green: 0xDE / 255.0, blue: 0x9B / 255.0, alpha: 1))       // #08744F / #4ADE9B
         /// 注意的文字
         static let warn = dyn(NSColor(srgbRed: 0x8B / 255.0, green: 0x51 / 255.0, blue: 0x00 / 255.0, alpha: 1),
-                              NSColor(srgbRed: 1.0, green: 0.702, blue: 0.251, alpha: 1))                                // #8B5100 / #FFB340
+                              NSColor(srgbRed: 0xFF / 255.0, green: 0xC4 / 255.0, blue: 0x57 / 255.0, alpha: 1))       // #8B5100 / #FFC457
         /// 危险 / 失败的文字
         static let bad = dyn(NSColor(srgbRed: 0xB4 / 255.0, green: 0x23 / 255.0, blue: 0x18 / 255.0, alpha: 1),
-                             NSColor(srgbRed: 1.0, green: 0.420, blue: 0.420, alpha: 1))                                 // #B42318 / #FF6B6B
+                             NSColor(srgbRed: 0xFF / 255.0, green: 0x80 / 255.0, blue: 0x80 / 255.0, alpha: 1))        // #B42318 / #FF8080
         /// 选中行（selectionFill 上）的主字与副字
         static let onSelection = Color.white
         static let onSelectionSecondary = Color(nsColor: NSColor(srgbRed: 0xEE / 255.0, green: 0xEC / 255.0, blue: 0xFB / 255.0, alpha: 1))   // #EEECFB
@@ -86,13 +86,43 @@ enum DS {
     static func eyebrow() -> Font { .system(size: 12, weight: .semibold) }   // 令牌
 
     enum metric {
-        static let cpu = dyn(NSColor(srgbRed: 0.067, green: 0.475, blue: 0.412, alpha: 1), NSColor(srgbRed: 0.420, green: 0.792, blue: 0.714, alpha: 1))
-        static let gpu = dyn(NSColor(srgbRed: 0.322, green: 0.345, blue: 0.722, alpha: 1), NSColor(srgbRed: 0.635, green: 0.647, blue: 0.949, alpha: 1))
-        static let memory = dyn(NSColor(srgbRed: 0.659, green: 0.259, blue: 0.471, alpha: 1), NSColor(srgbRed: 0.878, green: 0.584, blue: 0.745, alpha: 1))
-        static let disk = dyn(NSColor(srgbRed: 0.129, green: 0.435, blue: 0.643, alpha: 1), NSColor(srgbRed: 0.478, green: 0.729, blue: 0.941, alpha: 1))
-        static let network = dyn(NSColor(srgbRed: 0.067, green: 0.439, blue: 0.529, alpha: 1), NSColor(srgbRed: 0.396, green: 0.784, blue: 0.871, alpha: 1))
-        static let battery = dyn(NSColor(srgbRed: 0.325, green: 0.455, blue: 0.149, alpha: 1), NSColor(srgbRed: 0.702, green: 0.839, blue: 0.490, alpha: 1))
-        static let fan = dyn(NSColor(srgbRed: 0.345, green: 0.396, blue: 0.475, alpha: 1), NSColor(srgbRed: 0.655, green: 0.694, blue: 0.765, alpha: 1))
+        static let cpu = dyn(NSColor(srgbRed: 0x0B / 255.0, green: 0x7D / 255.0, blue: 0x6E / 255.0, alpha: 1), NSColor(srgbRed: 0x5E / 255.0, green: 0xEA / 255.0, blue: 0xD4 / 255.0, alpha: 1))
+        static let gpu = dyn(NSColor(srgbRed: 0x4F / 255.0, green: 0x46 / 255.0, blue: 0xE5 / 255.0, alpha: 1), NSColor(srgbRed: 0xA5 / 255.0, green: 0xB4 / 255.0, blue: 0xFC / 255.0, alpha: 1))
+        static let memory = dyn(NSColor(srgbRed: 0xC0 / 255.0, green: 0x26 / 255.0, blue: 0x69 / 255.0, alpha: 1), NSColor(srgbRed: 0xF9 / 255.0, green: 0xA8 / 255.0, blue: 0xD4 / 255.0, alpha: 1))
+        static let disk = dyn(NSColor(srgbRed: 0x03 / 255.0, green: 0x69 / 255.0, blue: 0xA1 / 255.0, alpha: 1), NSColor(srgbRed: 0x7D / 255.0, green: 0xD3 / 255.0, blue: 0xFC / 255.0, alpha: 1))
+        static let network = dyn(NSColor(srgbRed: 0x0A / 255.0, green: 0x72 / 255.0, blue: 0x8A / 255.0, alpha: 1), NSColor(srgbRed: 0x67 / 255.0, green: 0xE8 / 255.0, blue: 0xF9 / 255.0, alpha: 1))
+        static let battery = dyn(NSColor(srgbRed: 0x1E / 255.0, green: 0x7E / 255.0, blue: 0x38 / 255.0, alpha: 1), NSColor(srgbRed: 0x86 / 255.0, green: 0xEF / 255.0, blue: 0xAC / 255.0, alpha: 1))
+        static let fan = dyn(NSColor(srgbRed: 0x52 / 255.0, green: 0x60 / 255.0, blue: 0x75 / 255.0, alpha: 1), NSColor(srgbRed: 0xC3 / 255.0, green: 0xC9 / 255.0, blue: 0xD9 / 255.0, alpha: 1))
+    }
+
+    // 2.32 高明度图形双轨色（专供 IconBadge、曲线 Spark、进度条 Bar，不受 4.5:1 小字约束压暗）
+    enum graphic {
+        static let accent = dyn(NSColor(srgbRed: 0x6E / 255.0, green: 0x5B / 255.0, blue: 0xFF / 255.0, alpha: 1), NSColor(srgbRed: 0x91 / 255.0, green: 0x82 / 255.0, blue: 0xFF / 255.0, alpha: 1))
+        static let good = dyn(NSColor(srgbRed: 0x10 / 255.0, green: 0xB9 / 255.0, blue: 0x81 / 255.0, alpha: 1), NSColor(srgbRed: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0, alpha: 1))
+        static let warn = dyn(NSColor(srgbRed: 0xF5 / 255.0, green: 0x9E / 255.0, blue: 0x0B / 255.0, alpha: 1), NSColor(srgbRed: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0, alpha: 1))
+        static let bad = dyn(NSColor(srgbRed: 0xF0 / 255.0, green: 0x44 / 255.0, blue: 0x38 / 255.0, alpha: 1), NSColor(srgbRed: 0xFB / 255.0, green: 0x71 / 255.0, blue: 0x85 / 255.0, alpha: 1))
+        static let cpu = dyn(NSColor(srgbRed: 0x10 / 255.0, green: 0xB9 / 255.0, blue: 0x81 / 255.0, alpha: 1), NSColor(srgbRed: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0, alpha: 1))
+        static let gpu = dyn(NSColor(srgbRed: 0x63 / 255.0, green: 0x66 / 255.0, blue: 0xF1 / 255.0, alpha: 1), NSColor(srgbRed: 0x81 / 255.0, green: 0x8C / 255.0, blue: 0xF8 / 255.0, alpha: 1))
+        static let memory = dyn(NSColor(srgbRed: 0xEC / 255.0, green: 0x48 / 255.0, blue: 0x99 / 255.0, alpha: 1), NSColor(srgbRed: 0xF4 / 255.0, green: 0x72 / 255.0, blue: 0xB6 / 255.0, alpha: 1))
+        static let disk = dyn(NSColor(srgbRed: 0x0E / 255.0, green: 0xA5 / 255.0, blue: 0xE9 / 255.0, alpha: 1), NSColor(srgbRed: 0x38 / 255.0, green: 0xBD / 255.0, blue: 0xF8 / 255.0, alpha: 1))
+        static let network = dyn(NSColor(srgbRed: 0x06 / 255.0, green: 0xB6 / 255.0, blue: 0xD4 / 255.0, alpha: 1), NSColor(srgbRed: 0x22 / 255.0, green: 0xD3 / 255.0, blue: 0xEE / 255.0, alpha: 1))
+        static let battery = dyn(NSColor(srgbRed: 0x22 / 255.0, green: 0xC5 / 255.0, blue: 0x5E / 255.0, alpha: 1), NSColor(srgbRed: 0x4A / 255.0, green: 0xDE / 255.0, blue: 0x80 / 255.0, alpha: 1))
+        static let fan = dyn(NSColor(srgbRed: 0x64 / 255.0, green: 0x74 / 255.0, blue: 0x8B / 255.0, alpha: 1), NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1))
+    }
+
+    static func vivid(_ c: Color) -> Color {
+        if c == statusGood { return graphic.good }
+        if c == statusWarn { return graphic.warn }
+        if c == statusBad { return graphic.bad }
+        if c == metric.cpu { return graphic.cpu }
+        if c == metric.gpu { return graphic.gpu }
+        if c == metric.memory { return graphic.memory }
+        if c == metric.disk { return graphic.disk }
+        if c == metric.network { return graphic.network }
+        if c == metric.battery { return graphic.battery }
+        if c == metric.fan { return graphic.fan }
+        if c == accent { return graphic.accent }
+        return c
     }
 
     static let motionFast: Double = 0.12
@@ -307,24 +337,27 @@ struct Vibrancy: View {
     }
 }
 
-// MARK: - 图标：2.31 原生分层轻透风（14% 浅底 + 分层实色符号；选中态切纯白）
+// MARK: - 图标：2.32 通透提亮轻透风（20%/26% 亮色底 + 高明度实心图形色，去除 .hierarchical 半透明衰减；选中态切纯白）
 struct IconBadge: View {
+    @Environment(\.colorScheme) private var scheme
     let symbol: String
     var tint: Color = accent
     var size: CGFloat = DS.Icon.badge
     var selected = false
     var body: some View {
+        let v = DS.vivid(tint)
+        let bgAlpha = scheme == .dark ? 0.26 : 0.20
+        let borderAlpha = scheme == .dark ? 0.36 : 0.28
         let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
         shape
-            .fill(selected ? AnyShapeStyle(Color.white.opacity(0.22)) : AnyShapeStyle(tint.opacity(0.14)))
+            .fill(selected ? AnyShapeStyle(Color.white.opacity(0.24)) : AnyShapeStyle(v.opacity(bgAlpha)))
             .frame(width: size, height: size)
             .overlay(
-                shape.strokeBorder(selected ? Color.white.opacity(0.18) : tint.opacity(0.20), lineWidth: 0.75)
+                shape.strokeBorder(selected ? Color.white.opacity(0.22) : v.opacity(borderAlpha), lineWidth: 0.85)
             )
             .overlay(Image(systemName: symbol)
-                .symbolRenderingMode(.hierarchical)
                 .font(.system(size: size * 0.54, weight: .semibold))   // 图标：随方块尺寸计算
-                .foregroundColor(selected ? .white : DS.text.tone(tint)))
+                .foregroundColor(selected ? .white : v))
             .accessibilityHidden(true)
     }
 }

@@ -30,15 +30,16 @@ func batteryColor(_ p: Int) -> Color { BatteryLevel.of(p).graphic }
 struct Spark: View {
     let values: [Double]; let color: Color; var maxValue: Double? = nil
     var body: some View {
+        let c = DS.vivid(color)
         GeometryReader { g in
             let vs = values.isEmpty ? [0] : values
             let mx = max(maxValue ?? (vs.max() ?? 1), 0.0001)
             let pts = vs.enumerated().map { i, v in CGPoint(x: vs.count == 1 ? g.size.width : g.size.width * CGFloat(i) / CGFloat(vs.count - 1), y: g.size.height * (1 - CGFloat(min(v, mx) / mx))) }
             ZStack {
                 Path { p in p.move(to: CGPoint(x: pts[0].x, y: g.size.height)); pts.forEach { p.addLine(to: $0) }; p.addLine(to: CGPoint(x: pts.last!.x, y: g.size.height)); p.closeSubpath() }
-                    .fill(color.opacity(0.10))
-                Path { p in p.move(to: pts[0]); pts.dropFirst().forEach { p.addLine(to: $0) } }.stroke(color, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-                if let last = pts.last { Circle().fill(color).frame(width: 4, height: 4).position(last) }
+                    .fill(c.opacity(0.15))
+                Path { p in p.move(to: pts[0]); pts.dropFirst().forEach { p.addLine(to: $0) } }.stroke(c, style: StrokeStyle(lineWidth: 1.75, lineJoin: .round))
+                if let last = pts.last { Circle().fill(c).frame(width: 4, height: 4).position(last) }
             }
         }
     }
@@ -47,10 +48,11 @@ struct Spark: View {
 struct Bar: View {
     let frac: Double; let color: Color; var height: CGFloat = 6
     var body: some View {
+        let c = DS.vivid(color)
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(color.opacity(0.14))
-                Capsule().fill(color).frame(width: max(height, g.size.width * CGFloat(min(1, max(0, frac)))))
+                Capsule().fill(c.opacity(0.16))
+                Capsule().fill(c).frame(width: max(height, g.size.width * CGFloat(min(1, max(0, frac)))))
             }
         }.frame(height: height)
     }
