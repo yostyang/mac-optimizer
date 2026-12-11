@@ -57,6 +57,8 @@ struct SplitNetStatus: Equatable, Sendable {
     var testNextHop = ""
     var wifiDNS = ""
     var prefixCount = 0
+    var backupCount = 0
+    var logExists = false
     var bundleAvailable = false
 
     var isActive: Bool { daemonInstalled || hostsManaged }
@@ -108,6 +110,8 @@ struct SplitNetStatus: Equatable, Sendable {
 enum SplitNetService {
     static let plistPath = "/Library/LaunchDaemons/local.split-net.plist"
     static let hostsPath = "/etc/hosts"
+    static let backupsPath = "/usr/local/var/split-net/backups"
+    static let logPath = "/Library/Logs/split-net.log"
     static let testIP = "223.5.5.5"
 
     /// 定位打包在 App Resources 或源码目录下的 split-net 根目录
@@ -150,6 +154,16 @@ enum SplitNetService {
         }
     }
 
+    static func resetCustomProfile(at url: URL = userProfileURL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return false }
+        return (try? fm.removeItem(at: url)) != nil
+    }
+
+    static func countFiles(in dirPath: String) -> Int {
+        (try? FileManager.default.contentsOfDirectory(atPath: dirPath).filter { !$0.hasPrefix(".") }.count) ?? 0
+    }
+
     /// 单引号安全转义（用于拼装传递给管理员 shell 的绝对路径）
     static func shellQuote(_ s: String) -> String {
         "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
@@ -178,6 +192,8 @@ enum SplitNetService {
         let root = bundleRoot()
         st.bundleAvailable = root != nil
         st.daemonInstalled = fm.fileExists(atPath: plistPath)
+        st.backupCount = countFiles(in: backupsPath)
+        st.logExists = fm.fileExists(atPath: logPath)
 
         if st.daemonInstalled {
             let out = runReadOnly("/bin/launchctl", ["print", "system/local.split-net"])
@@ -388,6 +404,25 @@ final class SplitNetStore: ObservableObject {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
+
+    func resetCustomProfile() {
+        if SplitNetService.resetCustomProfile() {
+            usingCustomProfile = false
+            if let url = SplitNetService.activeProfileURL() {
+                profile = SplitNetProfile.load(from: url)
+            }
+            noteKind = .done
+            note = "已恢复内置默认配置（重新应用后生效）"
+            ToastCenter.shared.show("已恢复默认分流配置", symbol: "arrow.counterclockwise", tint: accent)
+        }
+    }
+
+    func openDaemonLog() {
+        let url = URL(fileURLWithPath: SplitNetService.logPath)
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
 }
 
 struct SplitNetTab: View {
@@ -449,6 +484,24 @@ struct SplitNetTab: View {
 
                     Spacer()
 
+                    if st.logExists {
+                        Button { store.openDaemonLog() } label: {
+                            Label("查看日志", systemImage: "doc.plaintext")
+                        }
+                        .buttonStyle(PillButton(filled: false))
+                        .disabled(store.busy)
+                        .accessibilityIdentifier("splitnet.log")
+                    }
+
+                    if store.usingCustomProfile {
+                        Button { store.resetCustomProfile() } label: {
+                            Label("恢复默认配置", systemImage: "arrow.counterclockwise")
+                        }
+                        .buttonStyle(PillButton(filled: false))
+                        .disabled(store.busy)
+                        .accessibilityIdentifier("splitnet.profile.reset")
+                    }
+
                     Button { store.openEditableProfile() } label: {
                         Label(store.usingCustomProfile ? "编辑自定义配置" : "自定义 Hosts 配置", systemImage: "slider.horizontal.3")
                     }
@@ -465,7 +518,7 @@ struct SplitNetTab: View {
 
             if let prof = store.profile {
                 InsetGroup(title: "内置优化规则（v\(prof.version) · \(prof.updated)）",
-                           sub: "首次应用自动备份 /etc/hosts 与原 DNS 至 /usr/local/var/split-net/backups；国内 IPv4 列表含 \(st.prefixCount > 0 ? "\(st.prefixCount)" : "4000+") 条网段（来源 chnroutes2）。") {
+                           sub: "首次应用自动备份 /etc/hosts 与原 DNS 至 /usr/local/var/split-net/backups" + (st.backupCount > 0 ? "（当前已有 \(st.backupCount) 份备份）" : "") + "；国内 IPv4 列表含 \(st.prefixCount > 0 ? "\(st.prefixCount)" : "4000+") 条网段（来源 chnroutes2）。") {
                     ForEach(Array(prof.hosts_groups.enumerated()), id: \.element.id) { idx, group in
                         if idx > 0 { Hairline().padding(.leading, 38) }
                         SettingRow(symbol: "globe", tint: accent,

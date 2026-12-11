@@ -74,5 +74,15 @@ enum V229Tests {
 
         let items = CmdIndex.actions("分流")
         MOTests.check(items.contains { $0.id == "action.splitnet" }, "全局命令搜索命中「国内直连与海外加速」")
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("mo-splitnet-\(getpid())")
+        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let fakeProfile = tmpDir.appendingPathComponent("profile.json")
+        try? Data("{}".utf8).write(to: fakeProfile)
+        try? Data("bak".utf8).write(to: tmpDir.appendingPathComponent("hosts.2026"))
+        MOTests.check(SplitNetService.countFiles(in: tmpDir.path) == 2, "备份目录文件计数正确")
+        MOTests.check(SplitNetService.resetCustomProfile(at: fakeProfile), "可重置自定义 profile.json 副本")
+        MOTests.check(!SplitNetService.resetCustomProfile(at: fakeProfile), "重复重置不存在的副本返回 false")
     }
 }

@@ -216,6 +216,11 @@ struct PanelContent: View {
                         }
                     }
                 }
+                Button {
+                    Nav.shared.netTab = 3; Nav.shared.sel = .network; StatusBar.shared.popover.performClose(nil); ui.openMain()
+                } label: {
+                    Label("国内直连分流优化…", systemImage: "bolt.shield")
+                }
                 Divider()
                 Picker("菜单栏显示", selection: $alerts.settings.menuIndicator) {
                     Text("CPU 占用").tag("cpu"); Text("健康分").tag("score")
