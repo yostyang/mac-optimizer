@@ -442,7 +442,7 @@ struct PanelContent: View {
         let state = a.stateLabel()
         return Button { a.run() } label: {
             HStack(spacing: 6) {
-                IconBadge(symbol: a.symbol, tint: on ? good : accent, size: 20)
+                IconBadge(symbol: a.symbol, tint: on ? good : accent, size: DS.Icon.panel)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(a.title).font(DS.sub(.medium)).foregroundColor(.primary).lineLimit(1)
                     Text(state.isEmpty ? a.hint : state).font(DS.cap(.regular)).foregroundColor(on ? DS.text.good : DS.text.secondary).lineLimit(1).minimumScaleFactor(0.8)

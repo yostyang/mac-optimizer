@@ -17,13 +17,13 @@ enum CDS {
     static let radiusPanel: CGFloat = DS.r.card
     static let radiusCard: CGFloat = DS.r.card
     static let radiusButton: CGFloat = DS.r.control
-    // 动效令牌（秒）：微震 70ms、几何咬合 120ms、面板滑入 300ms
-    static let motionMicro: Double = 0.07
-    static let motionSettle: Double = 0.12
+    // 动效令牌已并入 DS，这里保留转发别名供旧测试兼容
+    static let motionMicro: Double = DS.motionMicro
+    static let motionSettle: Double = DS.motionSettle
     static let motionPanel: Double = 0.30
-    static let pressScale: CGFloat = 0.98
-    static let breathe: Double = 2.4
-    static let pulse: Double = 1.2
+    static let pressScale: CGFloat = DS.pressScale
+    static let breathe: Double = DS.breathe
+    static let pulse: Double = DS.pulse
     // 深色下标题字重反向减细，避免文字发胀；浅色用 semibold，深色用 medium
     static func titleWeight(dark: Bool) -> Font.Weight { dark ? .medium : .semibold }
     // 滚动渐隐开关：内容高于视口才渐隐，放得下的页不加
@@ -39,7 +39,7 @@ struct ClayDot: View {
         Circle().fill(accent).frame(width: 8, height: 8)
             .opacity(on ? 1 : 0.35)
             .scaleEffect(on ? 1 : 0.8)
-            .onAppear { withAnimation(.easeInOut(duration: CDS.breathe / 2).repeatForever(autoreverses: true)) { on = true } }
+            .onAppear { withAnimation(.easeInOut(duration: DS.breathe / 2).repeatForever(autoreverses: true)) { on = true } }
             .accessibilityHidden(true)
     }
 }

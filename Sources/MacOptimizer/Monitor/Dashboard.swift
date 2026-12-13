@@ -64,7 +64,7 @@ struct Tile<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                IconBadge(symbol: icon, tint: tint, size: 18)
+                IconBadge(symbol: icon, tint: tint, size: DS.Icon.compact)
                 Text(title).font(DS.sub()).foregroundColor(DS.text.secondary)
                 Spacer(minLength: 2)
                 if !trailing.isEmpty { Text(trailing).font(DS.cap()).foregroundColor(DS.text.secondary).lineLimit(1) }
@@ -457,7 +457,7 @@ final class PanelKeyView: NSView {
     var valueColor: Color = .primary
     var body: some View {
         HStack(spacing: 8) {
-            IconBadge(symbol: symbol, tint: tint, size: 16)
+            IconBadge(symbol: symbol, tint: tint, size: DS.Icon.nav)
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(title).font(DS.sub()).foregroundColor(DS.text.secondary)
@@ -488,7 +488,7 @@ struct PanelMore: View {
             Color.black.opacity(0.14).onTapGesture { close() }
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    IconBadge(symbol: "bolt", size: 16)
+                    IconBadge(symbol: "bolt", size: DS.Icon.nav)
                     Text(p.name).font(DS.sub(.medium)).lineLimit(1)
                     Spacer()
                     Kbd(text: "esc")

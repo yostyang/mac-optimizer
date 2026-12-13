@@ -26,10 +26,12 @@ enum DS {
 
     // 圆角只保留 3 种
     enum r { static let card: CGFloat = 12; static let control: CGFloat = 6; static let pill: CGFloat = 999 }
-    // 2.31 图标尺寸语义令牌（4 档统一，取代散落的硬编码尺寸）
+    // 2.31/2.32 图标尺寸语义令牌（取代散落的硬编码尺寸）
     enum Icon {
         static let inline: CGFloat = 14
         static let nav: CGFloat = 16
+        static let compact: CGFloat = 18
+        static let panel: CGFloat = 20
         static let badge: CGFloat = 24
         static let hero: CGFloat = 32
     }
@@ -125,8 +127,13 @@ enum DS {
         return c
     }
 
+    static let motionMicro: Double = 0.07
     static let motionFast: Double = 0.12
+    static let motionSettle: Double = 0.12
     static let motionPanel: Double = 0.22
+    static let pressScale: CGFloat = 0.98
+    static let breathe: Double = 2.4
+    static let pulse: Double = 1.2
 }
 
 struct MetricStat: Equatable {

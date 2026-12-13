@@ -2,6 +2,13 @@
 
 更早的版本说明在 `docs/releases/发布说明-*.md`。
 
+## 2.32.1（67）
+
+设计令牌最终收尾：全量 `IconBadge` 尺寸令牌化与 `CDS` 动效常量并入 `DS`。
+
+- **零硬编码图标尺寸**：补齐 `DS.Icon.compact (18)` 与 `DS.Icon.panel (20)`，将 `Dashboard.swift`、`V28Panel.swift`、`V25Shell.swift`、`main.swift` 中最后 6 处硬编码 `IconBadge(size:)` 全部替换为 `DS.Icon` 令牌。
+- **`CDS` 动效并入 `DS`**：将 `motionMicro / motionSettle / pressScale / breathe / pulse` 并入 `DS`（`CDSDesign.swift` 仅保留旧测试转发别名），生产视图不再直接引用 `CDS`。
+
 ## 2.32.0（65）
 
 全应用色彩明度与通透度提升（图形/文字双轨色板 + 深色表面层级扶正 + 徽章去衰减）。

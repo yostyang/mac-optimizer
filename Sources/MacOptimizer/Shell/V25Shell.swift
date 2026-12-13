@@ -465,7 +465,7 @@ struct ActionPanel: View {
             Color.black.opacity(0.16).ignoresSafeArea().onTapGesture { shell.actionsFor = nil }
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    IconBadge(symbol: shell.actionsFor?.symbol ?? "bolt", tint: shell.actionsFor?.tint ?? accent, size: 18)
+                    IconBadge(symbol: shell.actionsFor?.symbol ?? "bolt", tint: shell.actionsFor?.tint ?? accent, size: DS.Icon.compact)
                     Text(shell.actionsFor?.title ?? "").font(DS.body(.medium)).lineLimit(1)
                     Spacer()
                     Kbd(text: "esc")

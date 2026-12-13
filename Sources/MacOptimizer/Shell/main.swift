@@ -338,7 +338,7 @@ struct MetricCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                IconBadge(symbol: icon, tint: color, size: 18)
+                IconBadge(symbol: icon, tint: color, size: DS.Icon.compact)
                 Text(title).font(DS.sub()).foregroundColor(DS.text.secondary)
                 Spacer()
             }
