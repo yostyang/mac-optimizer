@@ -69,6 +69,13 @@ struct QuickActionEditMenu<L: View>: View {
 // MARK: - 实时监控（结论 → 四项核心读数 → 高占用进程；GPU / 温度 / 风扇在详情）
 struct MonitorVerdict: View {
     let s: Snapshot
+    var inspect: (AppProcGroup) -> Void
+
+    static func suggestion(_ s: Snapshot) -> AppProcGroup? {
+        guard s.memPressure >= 2 else { return nil }
+        return s.procSnap.growthLeader
+    }
+
     static func reason(_ s: Snapshot) -> String {
         guard s.uptime > 0 else { return "首次读数约 2 秒" }
         var parts: [String] = []
@@ -92,7 +99,16 @@ struct MonitorVerdict: View {
                     Text(sampled ? v.word : "等待采样").font(DS.title()).foregroundColor(sampled ? DS.text.tone(v.tint) : DS.text.secondary).contrastTarget("page.title", .largeText)
                     Text(sampled ? s.health.status : "").font(DS.body(.medium)).lineLimit(1)
                 }
-                Text(Self.reason(s)).font(DS.sub()).foregroundColor(DS.text.secondary).lineLimit(1).truncationMode(.middle)
+                if let app = Self.suggestion(s) {
+                    Button { inspect(app) } label: {
+                        Text("\(app.name) 近 \(Int(app.coverageSeconds)) 秒 \(ProcGrowthTracker.formatDelta(app.memDeltaMB)) · 查看进程 ›")
+                            .font(DS.sub(.medium)).foregroundColor(accentText).lineLimit(1).truncationMode(.middle)
+                    }
+                    .buttonStyle(.plain).help("在应用排行中查看内存变化")
+                    .accessibilityIdentifier("monitor.inspectGrowth")
+                } else {
+                    Text(Self.reason(s)).font(DS.sub()).foregroundColor(DS.text.secondary).lineLimit(1).truncationMode(.middle)
+                }
             }
             Spacer(minLength: 8)
             if sampled {
@@ -192,17 +208,22 @@ struct MonitorProcesses: View {
     @Binding var focus: MonitorFocus
     @Binding var viewMode: ProcViewMode
     @Binding var sort: ProcSort
+    let destination: PageAnchor?
+    @State private var pinnedID: String?
+    @State private var scrollTarget = PageAnchor(id: "rank.top", token: 0)
+    @State private var showAll: Set<String> = []
     @State private var query = ""
     @State private var expandedApps: Set<String> = []
     @State private var selKey: String?
     @State private var selName = ""
     static let limit = 8
-    private static let cpuW: CGFloat = 52
+    private static let cpuW: CGFloat = 64
     private static let memW: CGFloat = 64
-    private static let deltaW: CGFloat = 72
+    private static let deltaW: CGFloat = 119
     private static let actionW: CGFloat = 54
 
-    init(m: Monitor, focus: Binding<MonitorFocus> = .constant(.cpu), viewMode: Binding<ProcViewMode> = .constant(.processes), sort: Binding<ProcSort> = .constant(.cpu)) {
+    init(m: Monitor, focus: Binding<MonitorFocus> = .constant(.cpu), viewMode: Binding<ProcViewMode> = .constant(.processes), sort: Binding<ProcSort> = .constant(.cpu), destination: PageAnchor? = nil) {
+        self.destination = destination
         self.m = m
         self._focus = focus
         self._viewMode = viewMode
@@ -236,21 +257,46 @@ struct MonitorProcesses: View {
     }
 
     private var visibleGroups: [AppProcGroup] {
-        ProcGrowthTracker.groupedApps(from: candidates, sort: sort, query: query, limit: Self.limit)
+        let groups = m.s.procSnap.apps
+        let scoped = pinnedID.map { id in groups.filter { $0.id == id } } ?? groups
+        return ProcGrowthTracker.groupedApps(from: scoped, sort: sort, query: query, limit: Self.limit)
+    }
+
+    private func visibleChildren(_ group: AppProcGroup) -> [ProcSample] {
+        group.visibleChildren(query: query, expanded: expandedApps.contains(group.id), showAll: showAll.contains(group.id))
+    }
+
+    private func clearSelection() {
+        selKey = nil
+        FooterContext.shared.clear(page: .monitor)
+    }
+
+    private func resetList() {
+        clearSelection()
+        pinnedID = nil
+        expandedApps.removeAll()
+        showAll.removeAll()
+        query = ""
+        scrollTarget = PageAnchor(id: "rank.top", token: scrollTarget.token + 1)
+    }
+
+    private func deltaText(_ delta: Double?, new: Bool, seconds: TimeInterval) -> String {
+        let text = ProcGrowthTracker.formatDelta(delta, isNew: new)
+        return delta == nil ? text : "\(text) · \(Int(seconds)) 秒"
     }
 
     /// 当前界面中可被键盘 ↑/↓ 选中的扁平进程序列
-    private var selectableProcesses: [ProcSample] {
+    private func selectableProcesses(_ processes: [ProcSample], _ groups: [AppProcGroup]) -> [ProcSample] {
         switch viewMode {
         case .processes:
-            return visibleProcesses
+            return processes
         case .applications:
             var out: [ProcSample] = []
-            for g in visibleGroups {
+            for g in groups {
                 if g.isSingleProcess, let only = g.children.first {
                     out.append(only)
-                } else if expandedApps.contains(g.id) {
-                    out.append(contentsOf: g.children)
+                } else {
+                    out.append(contentsOf: visibleChildren(g))
                 }
             }
             return out
@@ -262,20 +308,21 @@ struct MonitorProcesses: View {
         switch sort {
         case .cpu: return "\(prefix) · 按 CPU"
         case .memory: return "\(prefix) · 按内存"
-        case .memGrowth: return "\(prefix) · 近 60 秒内存增长"
+        case .memGrowth: return "\(prefix) · 内存变化"
         }
     }
 
     private var coverageNote: String {
         let cov = Int(m.s.procSnap.windowCoverage.rounded(.down))
         if m.s.procSnap.processes.isEmpty { return "" }
-        if cov < 10 { return "增长基线采集中（\(cov) 秒）" }
-        return "增长窗口已覆盖 \(min(60, cov)) 秒"
+        if cov < 10 { return "内存基线采集中（\(cov) 秒）" }
+        return "近 \(min(60, cov)) 秒 · 驻留内存估算"
     }
 
     var body: some View {
-        let selectable = selectableProcesses
-        let keys = selectable.map(\.identityKey)
+        let processes = viewMode == .processes ? visibleProcesses : []
+        let groups = viewMode == .applications ? visibleGroups : []
+        let keys = selectableProcesses(processes, groups).map(\.identityKey)
         VStack(alignment: .leading, spacing: 6) {
             // 顶栏：标题 + 采样窗口说明 + 列表内筛选 + 按应用/按进程切换
             HStack(spacing: 8) {
@@ -286,6 +333,10 @@ struct MonitorProcesses: View {
                     }
                 }
                 Spacer(minLength: 6)
+                if pinnedID != nil {
+                    Button("查看全部") { resetList() }.buttonStyle(PillButton(filled: false))
+                        .accessibilityIdentifier("monitor.showAllApps")
+                }
                 // 列表内实时筛选
                 HStack(spacing: 4) {
                     Image(systemName: "magnifyingglass").font(DS.cap()).foregroundColor(DS.text.secondary)
@@ -309,7 +360,7 @@ struct MonitorProcesses: View {
                         let on = viewMode == mode
                         Button {
                             viewMode = mode
-                            selKey = nil; FooterContext.shared.clear(page: .monitor)
+                            pinnedID = nil; clearSelection()
                         } label: {
                             Text(mode.title)
                                 .font(DS.cap(on ? .semibold : .regular))
@@ -325,7 +376,7 @@ struct MonitorProcesses: View {
                 .padding(2)
                 .background(RoundedRectangle(cornerRadius: DS.r.control + 2, style: .continuous).fill(Color.primary.opacity(0.05)))
             }
-            .padding(.horizontal, 6).padding(.top, 2)
+            .padding(.horizontal, 6).padding(.top, 2).id("rank.top")
 
             // 列头（可点击排序）
             HStack(spacing: 8) {
@@ -343,18 +394,19 @@ struct MonitorProcesses: View {
             if candidates.isEmpty {
                 StateLine(kind: .loading, text: "正在统计进程占用", id: "proc.state").padding(4)
             } else if viewMode == .processes {
-                if visibleProcesses.isEmpty {
+                if processes.isEmpty {
                     Text("没有匹配「\(query)」的进程").font(DS.sub()).foregroundColor(DS.text.secondary).padding(8)
                 } else {
-                    ForEach(Array(visibleProcesses.enumerated()), id: \.element.identityKey) { i, p in
+                    ForEach(Array(processes.enumerated()), id: \.element.identityKey) { i, p in
                         processRow(p, index: i, indented: false)
                     }
                 }
             } else {
-                if visibleGroups.isEmpty {
-                    Text("没有匹配「\(query)」的应用").font(DS.sub()).foregroundColor(DS.text.secondary).padding(8)
+                if groups.isEmpty {
+                    Text(pinnedID == nil ? "没有匹配「\(query)」的应用" : "此应用已不在当前采样中")
+                        .font(DS.sub()).foregroundColor(DS.text.secondary).padding(8)
                 } else {
-                    ForEach(Array(visibleGroups.enumerated()), id: \.element.id) { i, g in
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { i, g in
                         appGroupRows(g, index: i)
                     }
                 }
@@ -367,6 +419,24 @@ struct MonitorProcesses: View {
         }
         .padding(8).frame(maxWidth: .infinity, alignment: .leading).card()
         .accessibilityElement(children: .contain).accessibilityIdentifier("monitor.procs")
+        .background {
+            if scrollTarget.token > 0 {
+                Color.clear.pageScrollTo(scrollTarget.id, token: scrollTarget.token)
+            }
+        }
+        .onChange(of: destination) { target in
+            resetList()
+            if let target, !target.id.isEmpty {
+                pinnedID = target.id
+                expandedApps.insert(target.id)
+            }
+        }
+        .onChange(of: query) { value in
+            if !value.isEmpty { pinnedID = nil }
+            clearSelection()
+            if !value.isEmpty { showAll.removeAll() }
+            scrollTarget = PageAnchor(id: "rank.top", token: scrollTarget.token + 1)
+        }
         .onChange(of: keys) { now in
             // 列表刷新后，选中的进程不在了（退出或掉出可见列表），清除选择并说明；不把选择转给同一行的另一个进程
             if let k = selKey, !now.contains(k) {
@@ -375,32 +445,35 @@ struct MonitorProcesses: View {
             }
         }
         .onAppear {
+            if let target = destination, !target.id.isEmpty {
+                pinnedID = target.id
+                expandedApps.insert(target.id)
+            }
             Shell.shared.listHandler = { e in
-                let curList = selectableProcesses
+                let curList = selectableProcesses(viewMode == .processes ? visibleProcesses : [],
+                                                  viewMode == .applications ? visibleGroups : [])
                 let ks = curList.map(\.identityKey)
                 let cur = selKey.flatMap { ks.firstIndex(of: $0) }
+                if e.keyCode != Key.escape, !query.isEmpty, e.window?.firstResponder is NSTextView { return false }
                 switch e.keyCode {
                 case Key.down:
                     guard !ks.isEmpty else { return false }
-                    select(curList[min((cur ?? -1) + 1, ks.count - 1)]); return true
+                    select(curList[min((cur ?? -1) + 1, ks.count - 1)], reveal: true); return true
                 case Key.up:
                     guard !ks.isEmpty else { return false }
-                    select(curList[max((cur ?? 1) - 1, 0)]); return true
+                    select(curList[max((cur ?? 1) - 1, 0)], reveal: true); return true
                 case Key.enter, Key.keypadEnter:
-                    guard cur != nil else { return false }
+                    guard cur != nil, !(e.window?.firstResponder is NSTextView) else { return false }
                     FooterContext.shared.runPrimary(.monitor); return true
                 case Key.escape:
                     if selKey != nil {
                         selKey = nil; FooterContext.shared.clear(page: .monitor); return true
                     }
-                    if !expandedApps.isEmpty {
-                        expandedApps.removeAll(); return true
-                    }
-                    if !query.isEmpty {
-                        query = ""; return true
-                    }
+                    if pinnedID != nil { resetList(); return true }
+                    if !query.isEmpty { query = ""; return true }
+                    if !expandedApps.isEmpty { resetList(); return true }
                     if focus != .cpu || sort != .cpu {
-                        focus = .cpu; sort = .cpu; return true
+                        focus = .cpu; sort = .cpu; viewMode = .processes; return true
                     }
                     return false
                 default: return false
@@ -432,7 +505,9 @@ struct MonitorProcesses: View {
 
     @ViewBuilder
     private func appGroupRows(_ g: AppProcGroup, index: Int) -> some View {
-        let isExpanded = expandedApps.contains(g.id)
+        let shown = visibleChildren(g)
+        let filteringChildren = !g.matchingChildren(query).isEmpty
+        let isExpanded = !shown.isEmpty
         let single = g.isSingleProcess ? g.children.first : nil
         let isSelected = single.map { $0.identityKey == selKey } ?? false
         VStack(alignment: .leading, spacing: 2) {
@@ -466,8 +541,8 @@ struct MonitorProcesses: View {
                 Text(Fmt.mem(g.memMB)).font(DS.num(12, .regular))
                     .foregroundColor(isSelected ? DS.text.onSelectionSecondary : DS.text.secondary)
                     .frame(width: Self.memW, alignment: .trailing)
-                Text(ProcGrowthTracker.formatDelta(g.memDeltaMB, isNew: g.hasNewProcess && g.memDeltaMB == nil))
-                    .font(DS.num(12, g.memDeltaMB != nil ? .medium : .regular))
+                Text(deltaText(g.memDeltaMB, new: g.hasNewProcess, seconds: g.coverageSeconds))
+                    .font(DS.num(12, g.memDeltaMB != nil ? .medium : .regular)).lineLimit(1)
                     .foregroundColor(isSelected ? DS.text.onSelectionSecondary : DS.text.tone(ProcGrowthTracker.deltaColor(g.memDeltaMB)))
                     .frame(width: Self.deltaW, alignment: .trailing)
                 // 聚合行默认只查看/展开，避免误退整个应用；独立单进程保留操作提示
@@ -475,7 +550,7 @@ struct MonitorProcesses: View {
                     if let p = single, let t = ProcActions.fix(for: p.procInfo).short {
                         actionBadge(t, selected: isSelected)
                     } else if !g.isSingleProcess {
-                        Text(isExpanded ? "收起" : "展开").font(DS.cap()).foregroundColor(DS.text.secondary)
+                        Text(filteringChildren ? "匹配" : (isExpanded ? "收起" : "展开")).font(DS.cap()).foregroundColor(DS.text.secondary)
                     } else {
                         Color.clear.frame(height: 1)
                     }
@@ -489,17 +564,32 @@ struct MonitorProcesses: View {
                 if let p = single {
                     select(p)
                 } else {
-                    if isExpanded { expandedApps.remove(g.id) } else { expandedApps.insert(g.id) }
+                    clearSelection()
+                    if filteringChildren { query = ""; expandedApps.insert(g.id); showAll.insert(g.id) }
+                    else if isExpanded { expandedApps.remove(g.id); showAll.remove(g.id) }
+                    else { expandedApps.insert(g.id) }
                 }
             }
             .accessibilityIdentifier("proc.row.\(index)")
 
-            if isExpanded && !g.isSingleProcess {
-                ForEach(Array(g.children.prefix(8).enumerated()), id: \.element.identityKey) { ci, child in
+            if g.membersChanged && (isExpanded || g.isSingleProcess) {
+                Text("进程有增减，应用变化包含新出现和已退出的进程。")
+                    .font(DS.cap()).foregroundColor(DS.text.secondary).padding(.leading, 26)
+            }
+            if isExpanded {
+                ForEach(Array(shown.enumerated()), id: \.element.identityKey) { ci, child in
                     processRow(child, index: ci, indented: true)
+                }
+                if !filteringChildren && g.processCount > 8 {
+                    Button(showAll.contains(g.id) ? "只看前 8 项" : "查看其余 \(g.processCount - shown.count) 项") {
+                        if showAll.contains(g.id) { showAll.remove(g.id) } else { showAll.insert(g.id) }
+                    }
+                    .font(DS.sub()).buttonStyle(.plain).foregroundColor(accentText).padding(.leading, 28)
+                    .accessibilityIdentifier("monitor.children.more.\(index)")
                 }
             }
         }
+        .id(single?.identityKey ?? g.id)
     }
 
     private func processRow(_ p: ProcSample, index: Int, indented: Bool) -> some View {
@@ -518,7 +608,7 @@ struct MonitorProcesses: View {
                 .foregroundColor(on ? DS.text.onSelection : .primary)
                 .contrastTarget(on ? "proc.name.selected" : "proc.name")
             if indented {
-                Text("\(p.roleLabel) · \(p.id)")
+                Text("\(p.roleLabel) · PID \(String(p.id))")
                     .font(DS.cap())
                     .foregroundColor(on ? DS.text.onSelectionSecondary : DS.text.secondary)
                     .lineLimit(1)
@@ -530,8 +620,8 @@ struct MonitorProcesses: View {
             Text(Fmt.mem(p.memMB)).font(DS.num(12, .regular))
                 .foregroundColor(on ? DS.text.onSelectionSecondary : DS.text.secondary)
                 .frame(width: Self.memW, alignment: .trailing)
-            Text(ProcGrowthTracker.formatDelta(p.memDeltaMB, isNew: p.isNewProcess))
-                .font(DS.num(12, p.memDeltaMB != nil ? .medium : .regular))
+            Text(deltaText(p.memDeltaMB, new: p.isNewProcess, seconds: p.coverageSeconds))
+                .font(DS.num(12, p.memDeltaMB != nil ? .medium : .regular)).lineLimit(1)
                 .foregroundColor(on ? DS.text.onSelectionSecondary : DS.text.tone(ProcGrowthTracker.deltaColor(p.memDeltaMB)))
                 .frame(width: Self.deltaW, alignment: .trailing)
             Group {
@@ -547,6 +637,7 @@ struct MonitorProcesses: View {
             .fill(on ? AnyShapeStyle(DS.selectionFill) : AnyShapeStyle(indented ? Color.primary.opacity(0.025) : Color.clear)))
         .contentShape(Rectangle())
         .onTapGesture { select(p) }
+        .id(p.identityKey)
         .accessibilityIdentifier(indented ? "proc.child.\(p.id)" : "proc.row.\(index)")
     }
 
@@ -558,7 +649,8 @@ struct MonitorProcesses: View {
                 .fill(selected ? Color.white.opacity(0.18) : Color.primary.opacity(0.05)))
     }
 
-    private func select(_ p: ProcSample) {
+    private func select(_ p: ProcSample, reveal: Bool = false) {
+        if reveal { scrollTarget = PageAnchor(id: p.identityKey, token: scrollTarget.token + 1) }
         let key = p.identityKey
         selKey = key; selName = p.name
         let info = p.procInfo

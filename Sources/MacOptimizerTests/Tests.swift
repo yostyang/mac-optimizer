@@ -187,6 +187,7 @@ enum MOTests {
         V231Tests.tests()
         V232Tests.tests()
         V233Tests.tests()
+        V234Tests.tests()
         sec("持久化")
         let d = UserDefaults(suiteName: "mo-selftest")!; d.removePersistentDomain(forName: "mo-selftest")
         var bs = BatterySettings(); bs.alertsOn = true; bs.lowThresholds = [3, 20, 80]; bs.sounds["low"] = "Funk"; bs.save(d)
@@ -754,6 +755,8 @@ enum MOTests {
         v23UI(w)
         v24UI(w)
         V25.ui(w); V26.ui(w); V28.ui(w); V292.ui(w); V210.ui(w); V211.ui(w); V213.ui(w); PageExperienceTests.ui(w); V216.ui(w); V217.ui(w); WorkModeTests.ui(w); V219Tests.ui(w); V2191Tests.ui(w); V2192Tests.ui(w)
+        V234Tests.navigation(w)
+        V234Tests.ui()
         UIState.shared.menuBar = false
         check(StatusBar.shared.item == nil && mon.interval == 0, "关闭菜单栏图标后停止采样")
         check(Actions.loginEnabled == loginBefore, "测试全程没有改动登录项")

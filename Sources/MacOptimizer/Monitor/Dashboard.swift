@@ -530,6 +530,7 @@ struct DashboardView: View {
     @State private var focus: MonitorFocus = .cpu
     @State private var viewMode: ProcViewMode = .processes
     @State private var sort: ProcSort = .cpu
+    @State private var destination: PageAnchor?
     var body: some View {
         // 2.13 + 2.33：结论置顶 → 可点击核心读数（联动排查维度）→ 应用/进程双视图排行；GPU、温度、风扇放进详情
         PageScaffold {
@@ -539,8 +540,14 @@ struct DashboardView: View {
                     Spacer(minLength: 8)
                     ActiveStatusPills()
                 }
-                MonitorVerdict(s: m.s)
+                MonitorVerdict(s: m.s) { group in
+                    focus = .memory
+                    sort = .memGrowth
+                    viewMode = .applications
+                    destination = PageAnchor(id: group.id, token: (destination?.token ?? 0) + 1)
+                }
                 CoreReadings(m: m, activeFocus: focus) { target in
+                    destination = PageAnchor(id: "", token: (destination?.token ?? 0) + 1)
                     focus = target
                     switch target {
                     case .cpu:
@@ -554,11 +561,20 @@ struct DashboardView: View {
             }
         } details: {
             VStack(alignment: .leading, spacing: DS.cardGap) {
-                MonitorProcesses(m: m, focus: $focus, viewMode: $viewMode, sort: $sort)
+                MonitorProcesses(m: m, focus: $focus, viewMode: $viewMode, sort: $sort, destination: destination)
                 MonitorDetails(m: m)
             }
         }
-        .onAppear { m.dashboardShown = true }.onDisappear { m.dashboardShown = false }
+        .onAppear {
+            m.dashboardShown = true
+            if let id = Nav.shared.inspectAppID {
+                Nav.shared.inspectAppID = nil
+                focus = .memory
+                viewMode = .applications
+                sort = .memory
+                destination = PageAnchor(id: id, token: 1)
+            }
+        }.onDisappear { m.dashboardShown = false }
     }
 }
 

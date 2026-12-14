@@ -20,7 +20,9 @@ struct Row: Identifiable {
     var verify: (() -> Bool)? = nil
     /// 2.16 N10：稳定标识（应用用进程号 + 启动时间）；没有时用标题。刷新后按它找回选中项，不沿用行号
     var key: String? = nil
+    var monitorGroupID: String? = nil
     var stableKey: String { key ?? "title:" + title }
+    var listID: String { monitorGroupID ?? id.uuidString }
 }
 
 enum LoginItems {
@@ -215,13 +217,35 @@ enum Loaders {
     static func appKey(_ a: NSRunningApplication) -> String {
         "app:\(a.processIdentifier):" + (a.launchDate.map { String(Int($0.timeIntervalSince1970)) } ?? "?")
     }
-    static func rows(_ id: ToolKind) -> [Row] {
-        let ps = Sys.procs()
+    static func resourceRows(_ snap: ProcSnapshot) -> [Row] {
+        let rules = DiagnosticRules.current
+        let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated }
+        let byPath = Dictionary(grouping: running) { $0.bundleURL?.path ?? "" }
+        return snap.resourceApps(paths: Set(byPath.keys)).compactMap { group -> Row? in
+            guard let path = group.bundlePath, let apps = byPath[path], let app = apps.first else { return nil }
+            let name = app.localizedName ?? group.name
+            let pid = app.processIdentifier
+            let member = group.children.first { $0.id == pid }
+            let canQuit = apps.count == 1 && pid != getpid() && member?.startTime != nil
+                && !DiagnosticRules.isIgnored(name, config: rules) && !DiagnosticRules.isIgnored(group.name, config: rules)
+            let change = ProcGrowthTracker.formatDelta(group.memDeltaMB, isNew: group.hasNewProcess)
+            let period = group.memDeltaMB == nil ? change : "近 \(Int(group.coverageSeconds)) 秒 \(change)"
+            return Row(icon: app.icon, title: name,
+                       subtitle: "内存 \(Fmt.mem(group.memMB)) · CPU \(String(format: "%.1f%%", group.cpu)) · \(period)",
+                       actionTitle: canQuit ? "退出" : nil, action: canQuit ? {
+                           guard let member, !app.isTerminated,
+                                 ProcIdentity.check(member.identityKey, pid: pid, name: name) == nil,
+                                 !DiagnosticRules.isIgnored(name), !DiagnosticRules.isIgnored(group.name) else { return }
+                           _ = app.terminate()
+                       } : nil, verify: { app.isTerminated }, key: appKey(app), monitorGroupID: group.id)
+        }
+    }
+
+    static func rows(_ id: ToolKind, snapshot: ProcSnapshot) -> [Row] {
+        let ps = id == .resources ? [] : Sys.procs()
         switch id {
         case .resources:
-            let rules = DiagnosticRules.current
-            return Sys.appUsage(ps).prefix(15).map { u in let a = u.app
-                return Row(icon: a.icon, title: u.name, subtitle: String(format: "内存 %.1f GB · CPU %.0f%%", u.memGB, u.cpu), actionTitle: DiagnosticRules.isIgnored(u.name, config: rules) ? nil : "退出", action: { _ = a.terminate() }, verify: { a.isTerminated }, key: Loaders.appKey(a)) }
+            return resourceRows(snapshot)
         case .startup:
             switch LoginItems.names() {
             case .success(let names): return names.map { LoginItems.row($0) }
@@ -474,6 +498,7 @@ struct Overview: View {
 // MARK: - 工具页（列表 + 详情）
 struct ToolPage: View {
     let feature: Feature
+    let monitor: Monitor
     @StateObject private var operation = ToolOperation()
     @State private var rows: [Row] = []
     @State private var loading = true
@@ -493,13 +518,16 @@ struct ToolPage: View {
             if loading {
                 StateLine(kind: .loading, text: "正在读取「\(feature.title)」", id: "tool.state").padding(.top, 8)
                 Spacer()
+            } else if rows.isEmpty && feature.id == .resources {
+                StateLine(kind: .unknown, text: "未取得可显示的应用读数", id: "resources.empty")
+                Spacer()
             } else if rows.isEmpty {
                 EmptyState(symbol: "checkmark.seal.fill", title: "一切正常", sub: "没有需要处理的项目")
             } else {
                 HStack(alignment: .top, spacing: 10) {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 1) {
-                            ForEach(rows) { r in
+                            ForEach(rows, id: \.listID) { r in
                                 let on = selKey == r.stableKey
                                 ListRow(icon: r.icon, symbol: feature.icon, title: r.title, subtitle: r.subtitle,
                                         selected: on, action: { select(r) }) {
@@ -516,8 +544,16 @@ struct ToolPage: View {
             }
         }
         .padding(20)
+        .onReceive(monitor.$s.map(\.procSnap).removeDuplicates(by: { $0.updatedAt == $1.updatedAt })) { snap in
+            guard feature.id == .resources, let updated = snap.updatedAt, updated != loadedAt,
+                  Date().timeIntervalSince(updated) < Monitor.lightInterval, !operation.busy else { return }
+            updateRows(Loaders.rows(.resources, snapshot: snap), at: updated)
+        }
         .onAppear {
-            reload()
+            if feature.id == .resources {
+                monitor.resourcesShown = true
+                if !monitor.detail || monitor.interval == 0 { monitor.sampleNow() }
+            } else { reload() }
             Shell.shared.listHandler = { e in
                 guard !rows.isEmpty else { return false }
                 switch e.keyCode {
@@ -528,7 +564,11 @@ struct ToolPage: View {
                 }
             }
         }
-        .onDisappear { Shell.shared.listHandler = nil; FooterContext.shared.clear(page: page) }
+        .onDisappear {
+            if feature.id == .resources { monitor.resourcesShown = false }
+            Shell.shared.listHandler = nil
+            FooterContext.shared.clear(page: page)
+        }
     }
     var detail: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -538,6 +578,12 @@ struct ToolPage: View {
                     Text(r.title).font(DS.body(.semibold)).lineLimit(2)
                 }
                 Text(r.subtitle).font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
+                if let groupID = r.monitorGroupID {
+                    Button("查看进程明细") {
+                        Nav.shared.inspectAppID = groupID
+                        Nav.shared.sel = .monitor
+                    }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("resources.inspect")
+                }
                 Hairline()
                 if let t = r.actionTitle, r.action != nil {
                     Button(operation.busy ? "正在核对…" : t) { run(r) }.buttonStyle(PillButton()).frame(maxWidth: .infinity)
@@ -588,21 +634,24 @@ struct ToolPage: View {
     }
     func reload() {
         let id = feature.id
+        if id == .resources { monitor.sampleNow(); return }
         DispatchQueue.global().async {
-            let box = LockedBox(Loaders.rows(id))
-            onMainActor {
-                let r = box.value
-                rows = r; loading = false; loadedAt = Date()
-                if let k = selKey, !r.contains(where: { $0.stableKey == k }) {
-                    let name = FooterContext.shared.current(page)?.name ?? "选中的项"
-                    selKey = nil
-                    FooterContext.shared.clear(page: page, note: "「\(name)」已不在列表中，已取消选择")
-                } else if selKey == nil, let first = r.first {
-                    selKey = first.stableKey   // 首次进入默认选中第一项（沿用原行为）
-                }
-                publish()
-            }
+            let box = LockedBox(Loaders.rows(id, snapshot: ProcSnapshot()))
+            onMainActor { updateRows(box.value, at: Date()) }
         }
+    }
+
+    func updateRows(_ r: [Row], at date: Date?) {
+        let firstLoad = loadedAt == nil
+        rows = r; loading = false; loadedAt = date
+        if let k = selKey, !r.contains(where: { $0.stableKey == k }) {
+            let name = FooterContext.shared.current(page)?.name ?? "选中的项"
+            selKey = nil
+            FooterContext.shared.clear(page: page, note: "「\(name)」已不在列表中，已取消选择")
+        } else if selKey == nil, (firstLoad || feature.id != .resources), let first = r.first {
+            selKey = first.stableKey
+        }
+        publish()
     }
 }
 
@@ -616,7 +665,7 @@ enum Layout {
         return NSSize(width: max(min(idealSize.width, vf.width - 40), min(minSize.width, vf.width)), height: max(min(idealSize.height, vf.height - 40), min(minSize.height, vf.height)))
     }
 }
-@MainActor final class Nav: ObservableObject { static let shared = Nav(); @Published var sel: Page = .overview; @Published var netTab = 0 }
+@MainActor final class Nav: ObservableObject { static let shared = Nav(); @Published var sel: Page = .overview; @Published var netTab = 0; var inspectAppID: String? }
 struct RootView: View {
     @StateObject private var m = Model()
     @ObservedObject var mon: Monitor
@@ -670,7 +719,7 @@ struct RootView: View {
             case .split: SplitPage()
             case .tool(let kind):
                 if let feature = features.first(where: { $0.id == kind }) {
-                    ToolPage(feature: feature).id(kind)
+                    ToolPage(feature: feature, monitor: mon).id(kind)
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)

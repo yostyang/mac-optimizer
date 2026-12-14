@@ -115,7 +115,7 @@ enum V25 {
                 cw.orderOut(nil)
             }
             let content = Layout.minSize.width - 208
-            shot(ToolPage(feature: features[0]), "tools25", w: content, h: Layout.minSize.height - 86)
+            shot(ToolPage(feature: features[0], monitor: Monitor.shared), "tools25", w: content, h: Layout.minSize.height - 86)
             shot(SettingsPage(), "settings25", w: content, h: Layout.minSize.height - 86)
             Shell.shared.query = "edge"
             shot(SearchResults(), "search25", w: content, h: Layout.minSize.height - 86)

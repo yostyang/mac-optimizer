@@ -52,11 +52,11 @@ enum V233Tests {
         MOTests.check(abs((byGrowth.first?.memDeltaMB ?? 0) - 160) < 0.1, "60 秒增量计算准确（+160 MB）", "\(byGrowth.first?.memDeltaMB ?? -1)")
 
         // 2. 按应用聚合 + 子进程展开 + Safari 归并 + 独立系统进程不合并
-        let groups = ProcGrowthTracker.groupedApps(from: s24.processes, sort: .memGrowth, query: "", limit: 20)
+        let groups = ProcGrowthTracker.groupedApps(from: s24.apps, sort: .memGrowth, query: "", limit: 20)
         MOTests.check(groups.first?.name == "Chrome", "按应用聚合后 Chrome 排在内存增长榜第一", groups.first?.name ?? "nil")
         MOTests.check(groups.first?.processCount == 3, "Chrome 聚合包含主进程 + 标签页 + GPU 共 3 个子进程", "\(groups.first?.processCount ?? 0)")
         MOTests.check(abs((groups.first?.memMB ?? 0) - (300 + 760 + 250)) < 0.1, "Chrome 聚合内存为子进程之和")
-        MOTests.check(abs((groups.first?.memDeltaMB ?? 0) - 160) < 0.1, "Chrome 聚合 60 秒增长为子进程增量之和")
+        MOTests.check(abs((groups.first?.memDeltaMB ?? 0) - 160) < 0.1, "成员稳定时，Chrome 总量变化等于子进程增量之和")
 
         let safariGroup = groups.first { $0.name == "Safari" }
         MOTests.check(safariGroup?.processCount == 2, "Safari WebKit 标签页正确归并到 Safari 应用行", "\(safariGroup?.processCount ?? 0)")
@@ -69,7 +69,7 @@ enum V233Tests {
         // 3. 列表内按名称和 PID 先筛选再截断
         let searchPid = ProcGrowthTracker.filteredProcesses(from: s24.processes, sort: .cpu, query: "202", limit: 8)
         MOTests.check(searchPid.count == 1 && searchPid[0].id == 202, "按 PID 筛选可找到原本在 CPU 榜单之外的进程")
-        let searchApp = ProcGrowthTracker.groupedApps(from: s24.processes, sort: .cpu, query: "chrome", limit: 8)
+        let searchApp = ProcGrowthTracker.groupedApps(from: s24.apps, sort: .cpu, query: "chrome", limit: 8)
         MOTests.check(searchApp.count == 1 && searchApp[0].name == "Chrome", "按应用名筛选忽略大小写且先筛选再截断")
 
         // 4. PID 复用保护 + 新启动进程不误报为内存猛增

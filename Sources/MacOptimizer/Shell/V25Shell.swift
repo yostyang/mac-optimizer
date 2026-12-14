@@ -23,7 +23,7 @@ let navPages: [NavPage] = [
     NavPage(id: .clean, icon: "trash", title: "清理预览", sub: "先扫描、勾选，再进废纸篓", group: "整理与恢复"),
     NavPage(id: .tool(.startup), icon: "power", title: "开机启动", sub: "关掉不需要的开机自启", group: "整理与恢复"),
     NavPage(id: .changes, icon: "list.clipboard", title: "改动与提醒", sub: "DNS、清理记录与异常提醒", group: "整理与恢复"),
-    NavPage(id: .tool(.resources), icon: "chart.bar.xaxis", title: "资源排行", sub: "看看谁最占内存和 CPU", group: "全部工具"),
+    NavPage(id: .tool(.resources), icon: "chart.bar.xaxis", title: "资源排行", sub: "按内存列出前 15 个普通应用，数据与实时监控同步", group: "全部工具"),
     NavPage(id: .tool(.browsers), icon: "globe", title: "浏览器", sub: "同时开太多浏览器会拖慢系统", group: "全部工具"),
     NavPage(id: .tool(.spotlight), icon: "magnifyingglass", title: "Spotlight", sub: "索引卡住时一键重启", group: "全部工具"),
     NavPage(id: .tool(.virtualMachines), icon: "shippingbox", title: "虚拟机", sub: "Claude 等应用的后台虚拟机", group: "全部工具"),
@@ -309,7 +309,7 @@ final class Shell: ObservableObject {
         if e.keyCode == Key.escape {                                       // Esc
             if searching { query = ""; return true }
             if CommandPalette.shared.isOpen { CommandPalette.shared.close(); return true }
-            return false
+            return listHandler?(e) ?? false
         }
         if searching {
             switch e.keyCode {

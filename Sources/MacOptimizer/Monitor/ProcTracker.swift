@@ -67,7 +67,28 @@ struct AppProcGroup: Identifiable, Equatable, Sendable {
     let memDeltaMB: Double?
     let coverageSeconds: TimeInterval
     let hasNewProcess: Bool
-    let children: [ProcSample]
+    var children: [ProcSample]
+    var membersChanged = false
+
+    func matchingChildren(_ query: String) -> [ProcSample] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        return children.filter { String($0.id).contains(term) || $0.name.localizedCaseInsensitiveContains(term) }
+    }
+
+    // 命中进程时自动定位。所有操作与屏幕共享同一份子列表。
+    func visibleChildren(query: String, expanded: Bool, showAll: Bool, limit: Int = 8) -> [ProcSample] {
+        guard !isSingleProcess else { return [] }
+        let matches = matchingChildren(query)
+        if !matches.isEmpty {
+            if let exact = matches.first(where: { String($0.id) == query.trimmingCharacters(in: .whitespacesAndNewlines) }) {
+                return [exact]
+            }
+            return matches
+        }
+        guard expanded else { return [] }
+        return showAll ? children : Array(children.prefix(limit))
+    }
 
     /// 仅包含 1 个独立进程且非多进程应用聚合
     var isSingleProcess: Bool { children.count == 1 }
@@ -84,7 +105,7 @@ enum ProcSort: String, CaseIterable, Equatable, Sendable {
         switch self {
         case .cpu: return "CPU"
         case .memory: return "内存"
-        case .memGrowth: return "60 秒增长"
+        case .memGrowth: return "内存变化"
         }
     }
 }
@@ -105,9 +126,21 @@ enum ProcViewMode: String, CaseIterable, Equatable, Sendable {
 /// 实时监控完整进程候选快照
 struct ProcSnapshot: Equatable, Sendable {
     var processes: [ProcSample] = []
+    var apps: [AppProcGroup] = []
     var windowCoverage: TimeInterval = 0
     var sampleCount: Int = 0
     var updatedAt: Date? = nil
+
+    // 管理页只看普通应用。先限定范围，最后才取前 15 名。
+    func resourceApps(paths: Set<String>) -> [AppProcGroup] {
+        let regular = apps.filter { group in group.bundlePath.map(paths.contains) == true }
+        return ProcGrowthTracker.groupedApps(from: regular, sort: .memory, query: "", limit: 15)
+    }
+
+    var growthLeader: AppProcGroup? {
+        apps.filter { $0.bundlePath != nil && ($0.memDeltaMB ?? 0) >= 1 }
+            .max { ($0.memDeltaMB ?? 0) < ($1.memDeltaMB ?? 0) }
+    }
 }
 
 /// 前台 60 秒内存增量追踪器（严格按 PID + 启动时间追踪；采样中断超阈值自动重置基线）
@@ -122,8 +155,9 @@ final class ProcGrowthTracker: @unchecked Sendable {
     let minCoverageSeconds: TimeInterval
 
     private var history: [String: [Point]] = [:]
-    private var firstSeenAt: [String: Date] = [:]
-    private var windowStart: Date?
+    private var members: [String: Set<String>] = [:]
+    private var changedAt: [String: Date] = [:]
+    private var times: [Date] = []
     private var lastSampleAt: Date?
     private var sampleCount = 0
 
@@ -135,10 +169,22 @@ final class ProcGrowthTracker: @unchecked Sendable {
 
     func reset() {
         history.removeAll()
-        firstSeenAt.removeAll()
-        windowStart = nil
+        members.removeAll()
+        changedAt.removeAll()
+        times.removeAll()
         lastSampleAt = nil
         sampleCount = 0
+    }
+
+    // 同一时间窗的两个端点。应用用整组总量，进程用自己的驻留量。
+    private func change(_ key: String, mb: Double, now: Date, cutoff: Date) -> (Double?, TimeInterval) {
+        var points = history.removeValue(forKey: key) ?? []
+        points.append(Point(time: now, memMB: mb))
+        if let first = points.first, first.time < cutoff { points.removeAll { $0.time < cutoff } }
+        history[key] = points
+        let baseline = points[0]
+        let coverage = now.timeIntervalSince(baseline.time)
+        return (coverage >= minCoverageSeconds ? mb - baseline.memMB : nil, coverage)
     }
 
     func record(samples: [RawProcSample], at now: Date = Date()) -> ProcSnapshot {
@@ -146,11 +192,13 @@ final class ProcGrowthTracker: @unchecked Sendable {
         if let last = lastSampleAt, now.timeIntervalSince(last) > gapResetSeconds || now < last {
             reset()
         }
-        if windowStart == nil { windowStart = now }
+        if samples.isEmpty { reset(); return ProcSnapshot(updatedAt: now) }
         lastSampleAt = now
         sampleCount += 1
 
         let cutoff = now.addingTimeInterval(-windowSeconds)
+        times.append(now)
+        times.removeAll { $0 < cutoff }
         var aliveKeys = Set<String>()
         var out: [ProcSample] = []
         out.reserveCapacity(samples.count)
@@ -159,29 +207,9 @@ final class ProcGrowthTracker: @unchecked Sendable {
             let key = ProcIdentity.key(pid: raw.pid, start: raw.startTime)
             aliveKeys.insert(key)
 
-            var pts = history[key] ?? []
-            if pts.isEmpty { firstSeenAt[key] = now }
-            pts.append(Point(time: now, memMB: raw.memMB))
-            if pts.count > 1 {
-                pts.removeAll { $0.time < cutoff }
-                if pts.isEmpty { pts = [Point(time: now, memMB: raw.memMB)] }
-            }
-            history[key] = pts
-
-            let baseline = pts[0]
-            let coverage = max(0, now.timeIntervalSince(baseline.time))
-            let ageSinceLaunch = raw.startTime.map { now.timeIntervalSince($0) }
-            // 新启动进程：进程启动时间距今不足最小覆盖窗口，或在已预热后首次出现且覆盖尚不足
-            let launchedRecently = ageSinceLaunch.map { $0 >= 0 && $0 < minCoverageSeconds } ?? false
-            let appearedAfterWarmup = sampleCount > 1 && coverage < minCoverageSeconds
-            let isNew = launchedRecently || appearedAfterWarmup
-
-            let delta: Double?
-            if !isNew && coverage >= minCoverageSeconds {
-                delta = raw.memMB - baseline.memMB
-            } else {
-                delta = nil
-            }
+            let age = raw.startTime.map { now.timeIntervalSince($0) }
+            let isNew = age.map { $0 >= 0 && $0 < minCoverageSeconds } ?? false
+            let (delta, coverage) = change(key, mb: raw.memMB, now: now, cutoff: cutoff)
 
             out.append(ProcSample(
                 id: raw.pid,
@@ -192,21 +220,19 @@ final class ProcGrowthTracker: @unchecked Sendable {
                 owner: raw.owner,
                 cpu: raw.cpu,
                 memMB: raw.memMB,
-                memDeltaMB: delta,
+                memDeltaMB: isNew ? nil : delta,
                 coverageSeconds: min(windowSeconds, coverage),
                 isNewProcess: isNew,
                 mainAppPid: raw.mainAppPid
             ))
         }
 
-        // 清理已退出进程历史
+        let apps = aggregate(out, now: now, cutoff: cutoff, alive: &aliveKeys)
         if history.count > aliveKeys.count {
             history = history.filter { aliveKeys.contains($0.key) }
-            firstSeenAt = firstSeenAt.filter { aliveKeys.contains($0.key) }
         }
-
-        let windowCov = windowStart.map { min(windowSeconds, max(0, now.timeIntervalSince($0))) } ?? 0
-        return ProcSnapshot(processes: out, windowCoverage: windowCov, sampleCount: sampleCount, updatedAt: now)
+        return ProcSnapshot(processes: out, apps: apps, windowCoverage: now.timeIntervalSince(times[0]),
+                            sampleCount: sampleCount, updatedAt: now)
     }
 
     // MARK: - 纯筛选、排序与聚合查询（先全量筛选/排序，再截取可见行）
@@ -217,6 +243,9 @@ final class ProcGrowthTracker: @unchecked Sendable {
         if q.isEmpty {
             matched = processes
         } else {
+            if let pid = Int32(q), let exact = processes.first(where: { $0.id == pid }) {
+                return limit > 0 ? [exact] : []
+            }
             matched = processes.filter { p in
                 p.name.lowercased().contains(q)
                     || p.owner.name.lowercased().contains(q)
@@ -227,7 +256,7 @@ final class ProcGrowthTracker: @unchecked Sendable {
         return Array(sorted.prefix(max(0, limit)))
     }
 
-    static func groupedApps(from processes: [ProcSample], sort: ProcSort, query: String, limit: Int) -> [AppProcGroup] {
+    private func aggregate(_ processes: [ProcSample], now: Date, cutoff: Date, alive: inout Set<String>) -> [AppProcGroup] {
         // 先找出已存在的 Safari 主包路径，便于把 Safari 的 WebKit 标签页归并到同一个 Safari 应用行
         let safariBundle = processes.first { $0.owner.name == "Safari" && $0.owner.bundlePath != nil }?.owner.bundlePath
 
@@ -255,45 +284,55 @@ final class ProcGrowthTracker: @unchecked Sendable {
             buckets[groupKey] = bucket
         }
 
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var groups: [AppProcGroup] = []
+        var nextMembers: [String: Set<String>] = [:]
         groups.reserveCapacity(buckets.count)
-
         for (key, bucket) in buckets {
-            let sortedChildren = bucket.items.sorted { lhs, rhs in compare(lhs, rhs, by: sort) }
-            if !q.isEmpty {
-                let nameHit = bucket.name.lowercased().contains(q)
-                let childHit = sortedChildren.contains { $0.name.lowercased().contains(q) || String($0.id).contains(q) }
-                if !nameHit && !childHit { continue }
+            let items = bucket.items
+            let totalMem = items.reduce(0.0) { $0 + $1.memMB }
+            let totalCPU = items.reduce(0.0) { $0 + $1.cpu }
+            let main = items.first { $0.owner.kind == .app }
+            let icon = main ?? items.max(by: { $0.memMB < $1.memMB }) ?? items[0]
+            var delta = icon.memDeltaMB
+            var coverage = icon.coverageSeconds
+            var changed = false
+            if key.hasPrefix("app:") {
+                let ids = Set(items.map(\.identityKey))
+                nextMembers[key] = ids
+                alive.insert(key)
+                if let previous = members[key], previous != ids {
+                    // 没有延续的成员时，不把同路径应用重启前的用量作为基线。
+                    if previous.isDisjoint(with: ids) {
+                        history[key] = nil
+                        changedAt[key] = nil
+                    } else { changedAt[key] = now }
+                }
+                (delta, coverage) = change(key, mb: totalMem, now: now, cutoff: cutoff)
+                changed = changedAt[key].map { $0 > now.addingTimeInterval(-coverage) } ?? false
             }
-
-            let totalCPU = sortedChildren.reduce(0.0) { $0 + $1.cpu }
-            let totalMem = sortedChildren.reduce(0.0) { $0 + $1.memMB }
-            let deltas = sortedChildren.compactMap(\.memDeltaMB)
-            let totalDelta: Double? = deltas.isEmpty ? nil : deltas.reduce(0.0, +)
-            let maxCov = sortedChildren.map(\.coverageSeconds).max() ?? 0
-            let hasNew = sortedChildren.contains(where: \.isNewProcess)
-            let iconPid = sortedChildren.first(where: { $0.owner.kind == .app })?.id
-                ?? sortedChildren.compactMap(\.mainAppPid).first
-                ?? sortedChildren.max(by: { $0.memMB < $1.memMB })?.id
-                ?? sortedChildren[0].id
-
-            groups.append(AppProcGroup(
-                id: key,
-                name: bucket.name,
-                bundlePath: bucket.bundlePath,
-                iconPid: iconPid,
-                cpu: totalCPU,
-                memMB: totalMem,
-                memDeltaMB: totalDelta,
-                coverageSeconds: maxCov,
-                hasNewProcess: hasNew,
-                children: sortedChildren
-            ))
+            groups.append(AppProcGroup(id: key, name: bucket.name, bundlePath: bucket.bundlePath,
+                iconPid: icon.id, cpu: totalCPU, memMB: totalMem, memDeltaMB: delta,
+                coverageSeconds: coverage, hasNewProcess: items.allSatisfy(\.isNewProcess),
+                children: items, membersChanged: changed))
         }
+        members = nextMembers
+        changedAt = changedAt.filter { nextMembers[$0.key] != nil && $0.value >= cutoff }
+        return groups
+    }
 
-        groups.sort { lhs, rhs in compare(lhs, rhs, by: sort) }
-        return Array(groups.prefix(max(0, limit)))
+    static func groupedApps(from apps: [AppProcGroup], sort: ProcSort, query: String, limit: Int) -> [AppProcGroup] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let pid = Int32(q), let exact = apps.first(where: { $0.children.contains { $0.id == pid } }) {
+            return limit > 0 ? [exact] : []
+        }
+        let matched = apps.filter { group in
+            q.isEmpty || group.name.localizedCaseInsensitiveContains(q) || !group.matchingChildren(q).isEmpty
+        }
+        return matched.sorted { compare($0, $1, by: sort) }.prefix(max(0, limit)).map { group in
+            var copy = group
+            copy.children.sort { compare($0, $1, by: sort) }
+            return copy
+        }
     }
 
     private static func compare(_ a: ProcSample, _ b: ProcSample, by sort: ProcSort) -> Bool {
@@ -318,7 +357,8 @@ final class ProcGrowthTracker: @unchecked Sendable {
                 break
             }
             if a.memMB != b.memMB { return a.memMB > b.memMB }
-            return a.cpu > b.cpu
+            if a.cpu != b.cpu { return a.cpu > b.cpu }
+            return a.id < b.id
         }
     }
 
@@ -327,11 +367,11 @@ final class ProcGrowthTracker: @unchecked Sendable {
         case .cpu:
             if a.cpu != b.cpu { return a.cpu > b.cpu }
             if a.memMB != b.memMB { return a.memMB > b.memMB }
-            return a.name < b.name
+            return a.name == b.name ? a.id < b.id : a.name < b.name
         case .memory:
             if a.memMB != b.memMB { return a.memMB > b.memMB }
             if a.cpu != b.cpu { return a.cpu > b.cpu }
-            return a.name < b.name
+            return a.name == b.name ? a.id < b.id : a.name < b.name
         case .memGrowth:
             switch (a.memDeltaMB, b.memDeltaMB) {
             case let (da?, db?):
@@ -344,7 +384,8 @@ final class ProcGrowthTracker: @unchecked Sendable {
                 break
             }
             if a.memMB != b.memMB { return a.memMB > b.memMB }
-            return a.cpu > b.cpu
+            if a.cpu != b.cpu { return a.cpu > b.cpu }
+            return a.id < b.id
         }
     }
 

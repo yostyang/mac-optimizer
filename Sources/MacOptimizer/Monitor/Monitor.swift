@@ -271,7 +271,7 @@ enum Readers {
     private static let timebase: Double = { var t = mach_timebase_info(); mach_timebase_info(&t); return Double(t.numer) / Double(t.denom) }()
 
     static func sampleProcesses(appNames: [String: String] = [:], appPids: [String: Int32] = [:], at nowDate: Date = Date(), topLimit: Int = 8) -> (top: [ProcInfo], snap: ProcSnapshot) {
-        let n = proc_listallpids(nil, 0); guard n > 0 else { return ([], ProcSnapshot()) }
+        let n = proc_listallpids(nil, 0); guard n > 0 else { return ([], growthTracker.record(samples: [], at: nowDate)) }
         var pids = [Int32](repeating: 0, count: Int(n) + 64)
         let got = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.size))
         let now = mach_absolute_time()
@@ -286,14 +286,14 @@ enum Readers {
             guard r == Int32(MemoryLayout<proc_taskinfo>.size) else { continue }
             let t = ti.pti_total_user + ti.pti_total_system
             cur[pid] = t
+            let start = ProcName.startTime(pid)
             let cpu: Double
-            if dtNs > 0, let p = prevProc[pid], t >= p {
+            if dtNs > 0, procMeta[pid]?.start == start, let p = prevProc[pid], t >= p {
                 cpu = Double(t - p) * timebase / dtNs * 100
             } else {
                 cpu = 0
             }
             let memMB = Double(ti.pti_resident_size) / 1_048_576
-            let start = ProcName.startTime(pid)
             let meta: (start: Date?, name: String, path: String, owner: ProcOwner)
             if let cached = procMeta[pid], cached.start == start {
                 meta = cached
@@ -301,7 +301,7 @@ enum Readers {
                 var nameBuf = [CChar](repeating: 0, count: 256)
                 proc_name(pid, &nameBuf, 256)
                 var name = String(cString: nameBuf)
-                let path = PidPath.path(pid)
+                let path = PidPath.path(pid, refresh: true)
                 let owner = path.isEmpty
                     ? ProcOwner(name: name.isEmpty ? "pid \(pid)" : name, bundlePath: nil, kind: .system)
                     : ProcDescribe.owner(path: path, appNames: appNames)
@@ -456,11 +456,12 @@ final class Monitor: ObservableObject {
     static let detailInterval: TimeInterval = 2, lightInterval: TimeInterval = 5
     let histLen = 40
     var panelOpen = false { didSet { reschedule() } }
+    var resourcesShown = false { didSet { reschedule() } }
     var dashboardShown = false { didSet { reschedule() } }
     var mainWindowVisible: () -> Bool = { true }
     var menuBarEnabled = true { didSet { reschedule() } }
     var alertsEnabled = false { didSet { reschedule() } }
-    var detail: Bool { panelOpen || (dashboardShown && mainWindowVisible()) }
+    var detail: Bool { panelOpen || ((dashboardShown || resourcesShown) && mainWindowVisible()) }
     private var timer: DispatchSourceTimer?
     private let q = DispatchQueue(label: "monitor", qos: .utility)
     private let tickBox = LockedBox(0)

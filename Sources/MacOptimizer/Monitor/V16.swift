@@ -36,8 +36,8 @@ enum ProcDescribe {
 /// 进程可执行文件路径（读不到的是其他用户/系统的进程）
 enum PidPath {
     private static let cache = LockedBox<[Int32: String]>([:])
-    static func path(_ pid: Int32) -> String {
-        if let c = cache.withLock({ $0[pid] }) { return c }
+    static func path(_ pid: Int32, refresh: Bool = false) -> String {
+        if !refresh, let c = cache.withLock({ $0[pid] }) { return c }
         var buf = [CChar](repeating: 0, count: 4096)
         let n = proc_pidpath(pid, &buf, UInt32(buf.count))
         let s = n > 0 ? String(cString: buf) : ""
