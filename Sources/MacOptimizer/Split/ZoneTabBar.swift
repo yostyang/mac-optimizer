@@ -10,24 +10,38 @@ struct ZoneRailView: View {
     var body: some View {
         VStack(spacing: ZoneRailLayout.iconSpacing) {
             ForEach(stack.tabs) { tab in
-                let on = tab.windowID == stack.selectedID
+                let selected = tab.windowID == stack.selectedID
                 Button { onSelect(tab.windowID) } label: {
                     Image(nsImage: ZoneAppIcon.image(appKey: tab.appKey))
                         .resizable()
                         .frame(width: ZoneRailLayout.icon, height: ZoneRailLayout.icon)
+                        .frame(width: ZoneRailLayout.hit, height: ZoneRailLayout.hit)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .frame(width: ZoneRailLayout.hit, height: ZoneRailLayout.hit)
                 .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous)
-                    .fill(on ? Color.primary.opacity(0.12) : Color.primary.opacity(0.04)))
+                    .fill(selected ? DS.selectionFill : Color.clear))
+                .overlay(alignment: .leading) {
+                    if selected {
+                        Capsule().fill(.white)
+                            .frame(width: 3, height: 16)
+                            .padding(.leading, 3)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("zone.tab.\(tab.windowID)")
                 .accessibilityLabel(tab.label(en: L.en))
-                .contrastTarget(on ? "zone.tab.\(tab.windowID).on" : "zone.tab.\(tab.windowID)")
+                .contrastTarget(selected ? "zone.tab.\(tab.windowID).on" : "zone.tab.\(tab.windowID)")
             }
         }
-        .padding(4)
+        .padding(ZoneRailLayout.edgeInset)
         .frame(width: ZoneRailLayout.width)
-        .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous).fill(Color.primary.opacity(0.04)))
+        // 浮层下面可能是任意窗口，用不透明底色保持选中标记清晰。
+        .background(RoundedRectangle(cornerRadius: DS.r.card, style: .continuous).fill(DS.raised))
+        .overlay(RoundedRectangle(cornerRadius: DS.r.card, style: .continuous)
+            .strokeBorder(DS.borderStrong, lineWidth: 1).allowsHitTesting(false))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("zone.rail.\(stack.id)")
     }
