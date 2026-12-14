@@ -109,14 +109,16 @@ struct MonitorVerdict: View {
 
 struct CoreReadings: View {
     @ObservedObject var m: Monitor
+    var activeFocus: MonitorFocus? = nil
+    var onSelectFocus: ((MonitorFocus) -> Void)? = nil
     @State private var showApps = false
     var compact = false
     var body: some View {
         let t = MetricTiles(m: m), s = m.s
         let rate = Fmt.rate(s.downBps).split(separator: " ", maxSplits: 1).map(String.init)
         HStack(spacing: DS.cardGap) {
-            t.cpuTile
-            t.memoryTile
+            focusCard(.cpu, id: "monitor.card.cpu", help: "点击按 CPU 占用排查下方进程") { t.cpuTile }
+            focusCard(.memory, id: "monitor.card.memory", help: "点击按应用查看内存占用与近 60 秒增长") { t.memoryTile }
             t.diskTile
             Button { showApps = true } label: {
                 MetricTile(title: "网络", symbol: "arrow.down", tint: DS.metric.network,
@@ -129,6 +131,30 @@ struct CoreReadings: View {
                 .popover(isPresented: $showApps, arrowEdge: .bottom) { AppTrafficPopover() }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("monitor.metrics")
     }
+
+    @ViewBuilder
+    private func focusCard<Content: View>(_ target: MonitorFocus, id: String, help: String, @ViewBuilder content: () -> Content) -> some View {
+        if let onSelectFocus {
+            let active = activeFocus == target
+            Button { onSelectFocus(target) } label: {
+                content()
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.r.card, style: .continuous)
+                            .strokeBorder(active ? accent : Color.clear, lineWidth: 1.5)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(help)
+            .accessibilityIdentifier(id)
+        } else {
+            content()
+        }
+    }
+}
+
+enum MonitorFocus: Equatable {
+    case cpu
+    case memory
 }
 
 struct MonitorDetails: View {
@@ -158,47 +184,385 @@ struct MonitorDetails: View {
     }
 }
 
-/// 2.16 N10：主窗口进程列表可选中；选中项按「进程号 + 启动时间」记住，底栏给出它的处理动作
+/// 2.16 N10 + 2.33.0：支持按应用/按进程双视图、列表内筛选、按列排序（CPU / 内存 / 近 60 秒增长）与展开子进程；
+/// 选中具体进程后按「进程号 + 启动时间」核验身份并在底栏给出处理动作。
 struct MonitorProcesses: View {
     @ObservedObject var m: Monitor
+    @ObservedObject var feedback = OperationFeedback.shared
+    @Binding var focus: MonitorFocus
+    @Binding var viewMode: ProcViewMode
+    @Binding var sort: ProcSort
+    @State private var query = ""
+    @State private var expandedApps: Set<String> = []
     @State private var selKey: String?
     @State private var selName = ""
     static let limit = 8
-    var list: [ProcInfo] { Array(m.s.top.prefix(Self.limit)) }
-    var body: some View {
-        let keys = list.map { ProcIdentity.key($0) }
-        ProcList(m: m, limit: Self.limit, selection: selKey.flatMap { keys.firstIndex(of: $0) }, onSelect: { i in select(i) })
-            .padding(8).frame(maxWidth: .infinity, alignment: .leading).card()
-            .accessibilityElement(children: .contain).accessibilityIdentifier("monitor.procs")
-            .onChange(of: keys) { now in
-                // 列表刷新后，选中的进程不在了（退出或掉出前 8），清除选择并说明；不把选择转给同一行的另一个进程
-                if let k = selKey, !now.contains(k) { selKey = nil; FooterContext.shared.clear(page: .monitor, note: "「\(selName)」已不在高占用列表中，已取消选择") }
+    private static let cpuW: CGFloat = 52
+    private static let memW: CGFloat = 64
+    private static let deltaW: CGFloat = 72
+    private static let actionW: CGFloat = 54
+
+    init(m: Monitor, focus: Binding<MonitorFocus> = .constant(.cpu), viewMode: Binding<ProcViewMode> = .constant(.processes), sort: Binding<ProcSort> = .constant(.cpu)) {
+        self.m = m
+        self._focus = focus
+        self._viewMode = viewMode
+        self._sort = sort
+    }
+
+    /// 完整候选进程列表；若测试注入仅填充了 s.top，则平滑回退到 s.top
+    private var candidates: [ProcSample] {
+        if !m.s.procSnap.processes.isEmpty { return m.s.procSnap.processes }
+        return m.s.top.map { p in
+            let start = ProcName.startTime(p.id)
+            return ProcSample(
+                id: p.id,
+                startTime: start,
+                identityKey: ProcIdentity.key(pid: p.id, start: start),
+                name: p.name,
+                path: "",
+                owner: ProcOwner(name: p.name, bundlePath: nil, kind: .system),
+                cpu: p.cpu,
+                memMB: p.memMB,
+                memDeltaMB: nil,
+                coverageSeconds: 0,
+                isNewProcess: false,
+                mainAppPid: nil
+            )
+        }
+    }
+
+    private var visibleProcesses: [ProcSample] {
+        ProcGrowthTracker.filteredProcesses(from: candidates, sort: sort, query: query, limit: Self.limit)
+    }
+
+    private var visibleGroups: [AppProcGroup] {
+        ProcGrowthTracker.groupedApps(from: candidates, sort: sort, query: query, limit: Self.limit)
+    }
+
+    /// 当前界面中可被键盘 ↑/↓ 选中的扁平进程序列
+    private var selectableProcesses: [ProcSample] {
+        switch viewMode {
+        case .processes:
+            return visibleProcesses
+        case .applications:
+            var out: [ProcSample] = []
+            for g in visibleGroups {
+                if g.isSingleProcess, let only = g.children.first {
+                    out.append(only)
+                } else if expandedApps.contains(g.id) {
+                    out.append(contentsOf: g.children)
+                }
             }
-            .onAppear {
-                Shell.shared.listHandler = { e in
-                    let ks = list.map { ProcIdentity.key($0) }
-                    guard !ks.isEmpty else { return false }
-                    let cur = selKey.flatMap { ks.firstIndex(of: $0) }
-                    switch e.keyCode {
-                    case Key.down: select(min((cur ?? -1) + 1, ks.count - 1)); return true
-                    case Key.up: select(max((cur ?? 1) - 1, 0)); return true
-                    case Key.enter, Key.keypadEnter:
-                        guard cur != nil else { return false }
-                        FooterContext.shared.runPrimary(.monitor); return true
-                    case Key.escape:
-                        guard selKey != nil else { return false }
-                        selKey = nil; FooterContext.shared.clear(page: .monitor); return true
-                    default: return false
+            return out
+        }
+    }
+
+    private var headerTitle: String {
+        let prefix = viewMode == .applications ? "应用排行" : "高占用进程"
+        switch sort {
+        case .cpu: return "\(prefix) · 按 CPU"
+        case .memory: return "\(prefix) · 按内存"
+        case .memGrowth: return "\(prefix) · 近 60 秒内存增长"
+        }
+    }
+
+    private var coverageNote: String {
+        let cov = Int(m.s.procSnap.windowCoverage.rounded(.down))
+        if m.s.procSnap.processes.isEmpty { return "" }
+        if cov < 10 { return "增长基线采集中（\(cov) 秒）" }
+        return "增长窗口已覆盖 \(min(60, cov)) 秒"
+    }
+
+    var body: some View {
+        let selectable = selectableProcesses
+        let keys = selectable.map(\.identityKey)
+        VStack(alignment: .leading, spacing: 6) {
+            // 顶栏：标题 + 采样窗口说明 + 列表内筛选 + 按应用/按进程切换
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(headerTitle).font(DS.sub(.semibold)).foregroundColor(.primary)
+                    if !coverageNote.isEmpty {
+                        Text(coverageNote).font(DS.cap()).foregroundColor(DS.text.secondary)
+                    }
+                }
+                Spacer(minLength: 6)
+                // 列表内实时筛选
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass").font(DS.cap()).foregroundColor(DS.text.secondary)
+                    TextField("筛选名称或 PID", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(DS.cap())
+                        .frame(width: 120)
+                        .accessibilityIdentifier("monitor.proc.search")
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill").font(DS.cap()).foregroundColor(DS.text.secondary)
+                        }.buttonStyle(.plain).help("清除筛选")
+                    }
+                }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous).fill(Color.primary.opacity(0.05)))
+
+                // 视图切换：按应用 / 按进程
+                HStack(spacing: 2) {
+                    ForEach(ProcViewMode.allCases, id: \.self) { mode in
+                        let on = viewMode == mode
+                        Button {
+                            viewMode = mode
+                            selKey = nil; FooterContext.shared.clear(page: .monitor)
+                        } label: {
+                            Text(mode.title)
+                                .font(DS.cap(on ? .semibold : .regular))
+                                .foregroundColor(on ? DS.text.onSelection : DS.text.secondary)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous)
+                                    .fill(on ? AnyShapeStyle(DS.selectionFill) : AnyShapeStyle(Color.clear)))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("monitor.proc.mode.\(mode.rawValue)")
+                    }
+                }
+                .padding(2)
+                .background(RoundedRectangle(cornerRadius: DS.r.control + 2, style: .continuous).fill(Color.primary.opacity(0.05)))
+            }
+            .padding(.horizontal, 6).padding(.top, 2)
+
+            // 列头（可点击排序）
+            HStack(spacing: 8) {
+                Text(viewMode == .applications ? "应用（点击展开子进程）" : "进程")
+                    .font(DS.cap(.semibold)).foregroundColor(DS.text.secondary)
+                Spacer(minLength: 4)
+                sortHeader(.cpu, width: Self.cpuW)
+                sortHeader(.memory, width: Self.memW)
+                sortHeader(.memGrowth, width: Self.deltaW)
+                Color.clear.frame(width: Self.actionW, height: 1)
+            }
+            .padding(.horizontal, 6).padding(.top, 2)
+
+            // 内容区
+            if candidates.isEmpty {
+                StateLine(kind: .loading, text: "正在统计进程占用", id: "proc.state").padding(4)
+            } else if viewMode == .processes {
+                if visibleProcesses.isEmpty {
+                    Text("没有匹配「\(query)」的进程").font(DS.sub()).foregroundColor(DS.text.secondary).padding(8)
+                } else {
+                    ForEach(Array(visibleProcesses.enumerated()), id: \.element.identityKey) { i, p in
+                        processRow(p, index: i, indented: false)
+                    }
+                }
+            } else {
+                if visibleGroups.isEmpty {
+                    Text("没有匹配「\(query)」的应用").font(DS.sub()).foregroundColor(DS.text.secondary).padding(8)
+                } else {
+                    ForEach(Array(visibleGroups.enumerated()), id: \.element.id) { i, g in
+                        appGroupRows(g, index: i)
                     }
                 }
             }
-            .onDisappear { Shell.shared.listHandler = nil; selKey = nil; FooterContext.shared.clear(page: .monitor) }
+
+            if !feedback.note.isEmpty {
+                Text(feedback.note).font(DS.cap()).foregroundColor(DS.text.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(4)
+            }
+        }
+        .padding(8).frame(maxWidth: .infinity, alignment: .leading).card()
+        .accessibilityElement(children: .contain).accessibilityIdentifier("monitor.procs")
+        .onChange(of: keys) { now in
+            // 列表刷新后，选中的进程不在了（退出或掉出可见列表），清除选择并说明；不把选择转给同一行的另一个进程
+            if let k = selKey, !now.contains(k) {
+                selKey = nil
+                FooterContext.shared.clear(page: .monitor, note: "「\(selName)」已不在当前列表中，已取消选择")
+            }
+        }
+        .onAppear {
+            Shell.shared.listHandler = { e in
+                let curList = selectableProcesses
+                let ks = curList.map(\.identityKey)
+                let cur = selKey.flatMap { ks.firstIndex(of: $0) }
+                switch e.keyCode {
+                case Key.down:
+                    guard !ks.isEmpty else { return false }
+                    select(curList[min((cur ?? -1) + 1, ks.count - 1)]); return true
+                case Key.up:
+                    guard !ks.isEmpty else { return false }
+                    select(curList[max((cur ?? 1) - 1, 0)]); return true
+                case Key.enter, Key.keypadEnter:
+                    guard cur != nil else { return false }
+                    FooterContext.shared.runPrimary(.monitor); return true
+                case Key.escape:
+                    if selKey != nil {
+                        selKey = nil; FooterContext.shared.clear(page: .monitor); return true
+                    }
+                    if !expandedApps.isEmpty {
+                        expandedApps.removeAll(); return true
+                    }
+                    if !query.isEmpty {
+                        query = ""; return true
+                    }
+                    if focus != .cpu || sort != .cpu {
+                        focus = .cpu; sort = .cpu; return true
+                    }
+                    return false
+                default: return false
+                }
+            }
+        }
+        .onDisappear { Shell.shared.listHandler = nil; selKey = nil; FooterContext.shared.clear(page: .monitor) }
     }
-    func select(_ i: Int) {
-        guard list.indices.contains(i) else { return }
-        let p = list[i], key = ProcIdentity.key(p)
+
+    private func sortHeader(_ col: ProcSort, width: CGFloat) -> some View {
+        let on = sort == col
+        return Button {
+            sort = col
+            focus = (col == .cpu) ? .cpu : .memory
+        } label: {
+            HStack(spacing: 2) {
+                Spacer(minLength: 0)
+                Text(col.title + (on ? " ↓" : ""))
+                    .font(DS.cap(on ? .semibold : .regular))
+                    .foregroundColor(on ? accentText : DS.text.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: width, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("monitor.proc.sort.\(col.rawValue)")
+    }
+
+    @ViewBuilder
+    private func appGroupRows(_ g: AppProcGroup, index: Int) -> some View {
+        let isExpanded = expandedApps.contains(g.id)
+        let single = g.isSingleProcess ? g.children.first : nil
+        let isSelected = single.map { $0.identityKey == selKey } ?? false
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                if !g.isSingleProcess {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(DS.cap(.semibold))
+                        .foregroundColor(DS.text.secondary)
+                        .frame(width: 12)
+                } else {
+                    Color.clear.frame(width: 12, height: 1)
+                }
+                if let ic = IconCache.icon(g.iconPid) {
+                    Image(nsImage: ic).resizable().frame(width: 16, height: 16)
+                } else {
+                    IconBadge(symbol: "app.dashed", tint: Color(nsColor: .secondaryLabelColor), size: DS.Icon.nav, selected: isSelected)
+                }
+                Text(g.name).font(DS.sub(.medium)).lineLimit(1)
+                    .foregroundColor(isSelected ? DS.text.onSelection : .primary)
+                if g.processCount > 1 {
+                    Text("\(g.processCount) 进程")
+                        .font(DS.cap())
+                        .foregroundColor(DS.text.secondary)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous).fill(Color.primary.opacity(0.05)))
+                }
+                Spacer(minLength: 4)
+                Text(String(format: "%.1f%%", g.cpu)).font(DS.num(12, .medium))
+                    .foregroundColor(isSelected ? DS.text.onSelection : DS.text.tone(ProcessCPU.color(g.cpu)))
+                    .frame(width: Self.cpuW, alignment: .trailing)
+                Text(Fmt.mem(g.memMB)).font(DS.num(12, .regular))
+                    .foregroundColor(isSelected ? DS.text.onSelectionSecondary : DS.text.secondary)
+                    .frame(width: Self.memW, alignment: .trailing)
+                Text(ProcGrowthTracker.formatDelta(g.memDeltaMB, isNew: g.hasNewProcess && g.memDeltaMB == nil))
+                    .font(DS.num(12, g.memDeltaMB != nil ? .medium : .regular))
+                    .foregroundColor(isSelected ? DS.text.onSelectionSecondary : DS.text.tone(ProcGrowthTracker.deltaColor(g.memDeltaMB)))
+                    .frame(width: Self.deltaW, alignment: .trailing)
+                // 聚合行默认只查看/展开，避免误退整个应用；独立单进程保留操作提示
+                Group {
+                    if let p = single, let t = ProcActions.fix(for: p.procInfo).short {
+                        actionBadge(t, selected: isSelected)
+                    } else if !g.isSingleProcess {
+                        Text(isExpanded ? "收起" : "展开").font(DS.cap()).foregroundColor(DS.text.secondary)
+                    } else {
+                        Color.clear.frame(height: 1)
+                    }
+                }.frame(width: Self.actionW, alignment: .trailing)
+            }
+            .padding(.horizontal, 6).frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous)
+                .fill(isSelected ? AnyShapeStyle(DS.selectionFill) : AnyShapeStyle(Color.clear)))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if let p = single {
+                    select(p)
+                } else {
+                    if isExpanded { expandedApps.remove(g.id) } else { expandedApps.insert(g.id) }
+                }
+            }
+            .accessibilityIdentifier("proc.row.\(index)")
+
+            if isExpanded && !g.isSingleProcess {
+                ForEach(Array(g.children.prefix(8).enumerated()), id: \.element.identityKey) { ci, child in
+                    processRow(child, index: ci, indented: true)
+                }
+            }
+        }
+    }
+
+    private func processRow(_ p: ProcSample, index: Int, indented: Bool) -> some View {
+        let on = selKey == p.identityKey
+        return HStack(spacing: 8) {
+            if indented {
+                Color.clear.frame(width: 22, height: 1)
+            } else {
+                if let ic = IconCache.icon(p.id) {
+                    Image(nsImage: ic).resizable().frame(width: 16, height: 16)
+                } else {
+                    IconBadge(symbol: "app.dashed", tint: Color(nsColor: .secondaryLabelColor), size: DS.Icon.nav, selected: on)
+                }
+            }
+            Text(p.name).font(DS.sub()).lineLimit(1)
+                .foregroundColor(on ? DS.text.onSelection : .primary)
+                .contrastTarget(on ? "proc.name.selected" : "proc.name")
+            if indented {
+                Text("\(p.roleLabel) · \(p.id)")
+                    .font(DS.cap())
+                    .foregroundColor(on ? DS.text.onSelectionSecondary : DS.text.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Text(String(format: "%.1f%%", p.cpu)).font(DS.num(12, .medium))
+                .foregroundColor(on ? DS.text.onSelection : DS.text.tone(ProcessCPU.color(p.cpu)))
+                .frame(width: Self.cpuW, alignment: .trailing)
+            Text(Fmt.mem(p.memMB)).font(DS.num(12, .regular))
+                .foregroundColor(on ? DS.text.onSelectionSecondary : DS.text.secondary)
+                .frame(width: Self.memW, alignment: .trailing)
+            Text(ProcGrowthTracker.formatDelta(p.memDeltaMB, isNew: p.isNewProcess))
+                .font(DS.num(12, p.memDeltaMB != nil ? .medium : .regular))
+                .foregroundColor(on ? DS.text.onSelectionSecondary : DS.text.tone(ProcGrowthTracker.deltaColor(p.memDeltaMB)))
+                .frame(width: Self.deltaW, alignment: .trailing)
+            Group {
+                if let t = ProcActions.fix(for: p.procInfo).short {
+                    actionBadge(t, selected: on)
+                } else {
+                    Color.clear.frame(height: 1)
+                }
+            }.frame(width: ProcList.actionWidth, alignment: .trailing)
+        }
+        .padding(.horizontal, 6).frame(height: indented ? 26 : 28)
+        .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous)
+            .fill(on ? AnyShapeStyle(DS.selectionFill) : AnyShapeStyle(indented ? Color.primary.opacity(0.025) : Color.clear)))
+        .contentShape(Rectangle())
+        .onTapGesture { select(p) }
+        .accessibilityIdentifier(indented ? "proc.child.\(p.id)" : "proc.row.\(index)")
+    }
+
+    private func actionBadge(_ title: String, selected: Bool) -> some View {
+        Text(title).font(DS.cap()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            .foregroundColor(selected ? DS.text.onSelection : DS.text.secondary)
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous)
+                .fill(selected ? Color.white.opacity(0.18) : Color.primary.opacity(0.05)))
+    }
+
+    private func select(_ p: ProcSample) {
+        let key = p.identityKey
         selKey = key; selName = p.name
-        let fix = ProcActions.fix(for: p)
+        let info = p.procInfo
+        let fix = ProcActions.fix(for: info)
         let primary = fix.title.map { t in CmdAction(title: t, short: fix.short, destructive: true, run: { FixRunner.perform(fix) }) }
         FooterContext.shared.set(FooterObject(page: .monitor, id: key, name: p.name, type: "进程 · PID \(p.id)", primary: primary, more: [
             CmdAction(title: "复制进程名", run: { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(p.name, forType: .string) }),

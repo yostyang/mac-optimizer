@@ -527,21 +527,34 @@ struct PanelMore: View {
 // MARK: - 主窗口：实时监控
 struct DashboardView: View {
     @ObservedObject var m: Monitor
+    @State private var focus: MonitorFocus = .cpu
+    @State private var viewMode: ProcViewMode = .processes
+    @State private var sort: ProcSort = .cpu
     var body: some View {
-        // 2.13：结论置顶 → 四项核心读数 → 连续的高占用进程；GPU、温度、风扇等放进详情（局部滚动）
+        // 2.13 + 2.33：结论置顶 → 可点击核心读数（联动排查维度）→ 应用/进程双视图排行；GPU、温度、风扇放进详情
         PageScaffold {
             VStack(alignment: .leading, spacing: DS.cardGap) {
                 HStack(alignment: .center) {
-                    PageHeader(title: "实时监控", sub: "结论、核心读数与高占用进程")
+                    PageHeader(title: "实时监控", sub: "点击 CPU 或内存卡片可联动下方应用与进程排行")
                     Spacer(minLength: 8)
                     ActiveStatusPills()
                 }
                 MonitorVerdict(s: m.s)
-                CoreReadings(m: m)
+                CoreReadings(m: m, activeFocus: focus) { target in
+                    focus = target
+                    switch target {
+                    case .cpu:
+                        sort = .cpu
+                    case .memory:
+                        // 点击内存卡片优先展示「按应用 · 近 60 秒增长」，再点可在总内存与 60 秒增长间切换
+                        viewMode = .applications
+                        sort = (sort == .memGrowth) ? .memory : .memGrowth
+                    }
+                }
             }
         } details: {
             VStack(alignment: .leading, spacing: DS.cardGap) {
-                MonitorProcesses(m: m)
+                MonitorProcesses(m: m, focus: $focus, viewMode: $viewMode, sort: $sort)
                 MonitorDetails(m: m)
             }
         }

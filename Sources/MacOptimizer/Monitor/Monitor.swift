@@ -28,6 +28,7 @@ struct Snapshot: Equatable {
     var batteryVoltageV: Double? = nil; var batteryCurrentA: Double? = nil; var batteryAdapterWatts: Double? = nil; var lowPowerMode: Bool? = nil
     var batteryInputWatts: Double?; var batteryPowerUpdated: Date?; var batteryInputSource = ""; var batteryFullyCharged = false
     var top: [ProcInfo] = []
+    var procSnap = ProcSnapshot()
     var memFraction: Double { memTotalGB > 0 ? memUsedGB / memTotalGB : 0 }
     var diskUsedFraction: Double { diskTotalGB > 0 ? 1 - diskFreeGB / diskTotalGB : 0 }
 
@@ -264,41 +265,69 @@ enum Readers {
     // 进程：proc_pidinfo 差值（只能读到当前用户的进程，系统进程无权限读取会被跳过）
     private nonisolated(unsafe) static var prevProc: [Int32: UInt64] = [:]
     private nonisolated(unsafe) static var prevProcTime: UInt64 = 0
-    /// 名称缓存带进程启动时间：进程号被系统复用时不会沿用旧进程的名字
-    private nonisolated(unsafe) static var procNames: [Int32: (start: Date?, name: String)] = [:]
+    /// 进程元信息缓存带启动时间：进程号被系统复用时重新解析名称、路径与归属
+    private nonisolated(unsafe) static var procMeta: [Int32: (start: Date?, name: String, path: String, owner: ProcOwner)] = [:]
+    private static let growthTracker = ProcGrowthTracker()
     private static let timebase: Double = { var t = mach_timebase_info(); mach_timebase_info(&t); return Double(t.numer) / Double(t.denom) }()
-    static func topProcesses(limit: Int = 5) -> [ProcInfo] {
-        let n = proc_listallpids(nil, 0); guard n > 0 else { return [] }
+
+    static func sampleProcesses(appNames: [String: String] = [:], appPids: [String: Int32] = [:], at nowDate: Date = Date(), topLimit: Int = 8) -> (top: [ProcInfo], snap: ProcSnapshot) {
+        let n = proc_listallpids(nil, 0); guard n > 0 else { return ([], ProcSnapshot()) }
         var pids = [Int32](repeating: 0, count: Int(n) + 64)
         let got = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.size))
         let now = mach_absolute_time()
         let dtNs = prevProcTime > 0 ? Double(now - prevProcTime) * timebase : 0
-        var cur: [Int32: UInt64] = [:]; var list: [ProcInfo] = []
+        var cur: [Int32: UInt64] = [:]
+        var raws: [RawProcSample] = []
+        raws.reserveCapacity(Int(max(0, got)))
+
         for pid in pids.prefix(Int(max(0, got))) where pid > 0 {
             var ti = proc_taskinfo()
             let r = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, Int32(MemoryLayout<proc_taskinfo>.size))
             guard r == Int32(MemoryLayout<proc_taskinfo>.size) else { continue }
             let t = ti.pti_total_user + ti.pti_total_system
             cur[pid] = t
-            guard dtNs > 0, let p = prevProc[pid], t >= p else { continue }
-            let cpu = Double(t - p) * timebase / dtNs * 100
-            list.append(ProcInfo(id: pid, name: "", cpu: cpu, memMB: Double(ti.pti_resident_size) / 1_048_576))
+            let cpu: Double
+            if dtNs > 0, let p = prevProc[pid], t >= p {
+                cpu = Double(t - p) * timebase / dtNs * 100
+            } else {
+                cpu = 0
+            }
+            let memMB = Double(ti.pti_resident_size) / 1_048_576
+            let start = ProcName.startTime(pid)
+            let meta: (start: Date?, name: String, path: String, owner: ProcOwner)
+            if let cached = procMeta[pid], cached.start == start {
+                meta = cached
+            } else {
+                var nameBuf = [CChar](repeating: 0, count: 256)
+                proc_name(pid, &nameBuf, 256)
+                var name = String(cString: nameBuf)
+                let path = PidPath.path(pid)
+                let owner = path.isEmpty
+                    ? ProcOwner(name: name.isEmpty ? "pid \(pid)" : name, bundlePath: nil, kind: .system)
+                    : ProcDescribe.owner(path: path, appNames: appNames)
+                if owner.kind == .app, let bp = owner.bundlePath, let appName = appNames[bp], !appName.isEmpty {
+                    name = appName
+                } else if name.isEmpty {
+                    name = owner.name.isEmpty ? "pid \(pid)" : owner.name
+                }
+                meta = (start, name, path, owner)
+                procMeta[pid] = meta
+            }
+            let mainPid = meta.owner.bundlePath.flatMap { appPids[$0] }
+            raws.append(RawProcSample(pid: pid, startTime: start, name: meta.name, path: meta.path, owner: meta.owner, cpu: cpu, memMB: memMB, mainAppPid: mainPid))
         }
-        // 只为前几名解析名称（并缓存），避免每次给几百个进程查名字
-        list = Array(list.sorted { $0.cpu > $1.cpu }.prefix(limit)).map { p in
-            let start = ProcName.startTime(p.id)
-            if let c = procNames[p.id], c.start == start { return ProcInfo(id: p.id, name: c.name, cpu: p.cpu, memMB: p.memMB) }
-            var nameBuf = [CChar](repeating: 0, count: 256)
-            proc_name(p.id, &nameBuf, 256)
-            var name = String(cString: nameBuf)
-            if let app = NSRunningApplication(processIdentifier: p.id), let ln = app.localizedName { name = ln }
-            if name.isEmpty { name = "pid \(p.id)" }
-            procNames[p.id] = (start, name)
-            return ProcInfo(id: p.id, name: name, cpu: p.cpu, memMB: p.memMB)
-        }
-        if procNames.count > 200 { procNames = procNames.filter { cur[$0.key] != nil } }
+        if procMeta.count > 600 { procMeta = procMeta.filter { cur[$0.key] != nil } }
         prevProc = cur; prevProcTime = now
-        return list
+
+        let snap = growthTracker.record(samples: raws, at: nowDate)
+        let top = dtNs > 0
+            ? snap.processes.sorted { $0.cpu > $1.cpu }.prefix(topLimit).map(\.procInfo)
+            : []
+        return (Array(top), snap)
+    }
+
+    static func topProcesses(limit: Int = 5) -> [ProcInfo] {
+        sampleProcesses(topLimit: limit).top
     }
 
     // 自身资源占用
@@ -467,9 +496,20 @@ final class Monitor: ObservableObject {
         let prev = s
         let alerts = alertsEnabled
         let tb = tickBox
-        q.async { [weak self] in Self.sampleBody(full: full, wantNet: wantNet, prev: prev, alerts: alerts, tickBox: tb, target: self) }
+        var appNames: [String: String] = [:]
+        var appPids: [String: Int32] = [:]
+        if full {
+            for a in NSWorkspace.shared.runningApplications {
+                if let p = a.bundleURL?.path {
+                    if let ln = a.localizedName { appNames[p] = ln }
+                    appPids[p] = a.processIdentifier
+                }
+            }
+        }
+        let namesSnap = appNames, pidsSnap = appPids
+        q.async { [weak self] in Self.sampleBody(full: full, wantNet: wantNet, prev: prev, alerts: alerts, appNames: namesSnap, appPids: pidsSnap, tickBox: tb, target: self) }
     }
-    nonisolated private static func sampleBody(full: Bool, wantNet: Bool, prev: Snapshot, alerts: Bool, tickBox: LockedBox<Int>, target: Monitor?) {
+    nonisolated private static func sampleBody(full: Bool, wantNet: Bool, prev: Snapshot, alerts: Bool, appNames: [String: String], appPids: [String: Int32], tickBox: LockedBox<Int>, target: Monitor?) {
         var x = prev
         x.cpu = Readers.cpuUsage()
         x.uptime = Readers.uptime()
@@ -485,7 +525,9 @@ final class Monitor: ObservableObject {
             }
             let g = Readers.gpuInfo(); x.gpu = g.util
             Readers.network(into: &x)
-            x.top = Readers.topProcesses()
+            let procRes = Readers.sampleProcesses(appNames: appNames, appPids: appPids)
+            x.top = procRes.top
+            x.procSnap = procRes.snap
             if tick % 5 == 1 { Readers.disk(into: &x); Readers.battery(into: &x); x.devices = Readers.devices() }
         } else if x.diskTotalGB == 0 { Readers.disk(into: &x) }
         if wantNet { Readers.network(into: &x) }

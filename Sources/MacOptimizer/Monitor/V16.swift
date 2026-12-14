@@ -7,8 +7,8 @@ import Darwin
 import Combine
 
 // MARK: - 进程归属：属于哪个 App、是不是浏览器标签页
-enum ProcKind: Equatable { case app, tab, gpu, helper, system }
-struct ProcOwner: Equatable { let name: String; let bundlePath: String?; let kind: ProcKind }
+enum ProcKind: Equatable, Sendable { case app, tab, gpu, helper, system }
+struct ProcOwner: Equatable, Sendable { let name: String; let bundlePath: String?; let kind: ProcKind }
 
 enum ProcDescribe {
     static let shortNames = ["Microsoft Edge": "Edge", "Google Chrome": "Chrome", "Google Chrome Canary": "Chrome Canary", "Microsoft Edge Beta": "Edge Beta"]
