@@ -121,6 +121,9 @@ case "$MODE" in
       ./release.sh ${ARGS:-} >> "$LOG" 2>&1 || EXIT_CODE=$?
     fi
     ;;
+  push)
+    git push ${ARGS:-origin main} >> "$LOG" 2>&1 || EXIT_CODE=$?
+    ;;
   ping)
     echo "pong: mac-optimizer auto-runner is active under $(whoami) (HOME=$HOME)" >> "$LOG"
     ;;
