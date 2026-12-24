@@ -124,6 +124,29 @@ case "$MODE" in
   push)
     git push ${ARGS:-origin main} >> "$LOG" 2>&1 || EXIT_CODE=$?
     ;;
+  install)
+    APP_SRC="$REPO_DIR/build/Mac一键优化.app"
+    APP_DST="/Applications/Mac一键优化.app"
+    if [ ! -d "$APP_SRC" ]; then
+      echo "❌ 未找到构建产物：$APP_SRC" >> "$LOG"
+      EXIT_CODE=1
+    else
+      /usr/bin/osascript -e 'tell application "Mac一键优化" to quit' >> "$LOG" 2>&1 || true
+      /usr/bin/pkill -x MacOptimizer >> "$LOG" 2>&1 || true
+      sleep 1
+      rm -rf "$APP_DST" >> "$LOG" 2>&1 || EXIT_CODE=$?
+      if [ "$EXIT_CODE" -eq 0 ]; then
+        /usr/bin/ditto "$APP_SRC" "$APP_DST" >> "$LOG" 2>&1 || EXIT_CODE=$?
+      fi
+      if [ "$EXIT_CODE" -eq 0 ]; then
+        /usr/bin/codesign --verify --deep --strict "$APP_DST" >> "$LOG" 2>&1 || EXIT_CODE=$?
+      fi
+      if [ "$EXIT_CODE" -eq 0 ]; then
+        /usr/bin/open -a "$APP_DST" >> "$LOG" 2>&1 || EXIT_CODE=$?
+        echo "✅ 已安装并启动：$APP_DST" >> "$LOG"
+      fi
+    fi
+    ;;
   ping)
     echo "pong: mac-optimizer auto-runner is active under $(whoami) (HOME=$HOME)" >> "$LOG"
     ;;
