@@ -345,6 +345,13 @@ struct CardBG: ViewModifier {
         content.background(
             RoundedRectangle(cornerRadius: DS.r.card, style: .continuous).fill(DS.card)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.r.card, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(colors: [DS.rim, .clear], startPoint: .top, endPoint: .center),
+                    lineWidth: 1
+                )
+        )
         .overlay(RoundedRectangle(cornerRadius: DS.r.card, style: .continuous).strokeBorder(DS.border, lineWidth: 1))
     }
 }
@@ -458,13 +465,12 @@ struct CheckupCard: View {
                                 Toggle("", isOn: $m.issues[idx].on).toggleStyle(.switch).controlSize(.small)
                                     .labelsHidden().tint(accent)
                             } else {
-                                Text("建议").font(DS.cap()).foregroundColor(accentText)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous).fill(accent.opacity(0.10)))
+                                Text("建议").font(DS.cap()).foregroundColor(DS.text.secondary)
                             }
                         }.padding(.horizontal, 8).padding(.vertical, 7)
+                        if idx + 1 < shown { Hairline().padding(.leading, 36) }
                     }
-                }.padding(6).card()
+                }.padding(.vertical, 4).background(RoundedRectangle(cornerRadius: DS.r.card, style: .continuous).fill(DS.card))
             }
             if m.phase == .done && (m.issues.count > Self.folded || selected > 0) {
                 HStack(spacing: 10) {
@@ -498,7 +504,7 @@ struct Overview: View {
         let s = mon.s
         PageScaffold(padding: 20) {
             VStack(alignment: .leading, spacing: 12) {
-                PageHeader(title: "概览", sub: "状态自动刷新，详细指标可在实时监控中查看")
+                PageHeader(title: "概览")
                 KPIStrip(items: [
                     MetricStat("CPU · 1 分钟负载", s.uptime > 0 ? String(format: "%.2f · %d 核", s.load.first ?? 0, ProcessInfo.processInfo.activeProcessorCount) : "等待采样"),
                     MetricStat("内存压力", s.memTotalGB > 0 ? Fmt.pressure(s.memPressure).0 + String(format: " · %.1f / %.0f GiB", s.memUsedGB, s.memTotalGB) : "等待采样"),

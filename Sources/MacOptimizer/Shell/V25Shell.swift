@@ -289,11 +289,13 @@ final class Shell: ObservableObject {
             actionQuery = ""; actionSel = 0
             // 2.16 N10：有选中对象时先列它的操作，后面接当前页面、快捷操作与前往
             let ctx = FooterContext.shared.actionItem(Nav.shared.sel) ?? Self.contextItem(page: Nav.shared.sel)
-            withAnimation(.easeOut(duration: DS.motionFast)) { actionsFor = ctx }
+            let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(reduce ? nil : .easeOut(duration: DS.motionEnter)) { actionsFor = ctx }
             return
         }
         actionQuery = ""; actionSel = 0
-        withAnimation(.easeOut(duration: DS.motionFast)) { actionsFor = items[sel] }
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(reduce ? nil : .easeOut(duration: DS.motionEnter)) { actionsFor = items[sel] }
     }
 
     static func contextItem(page: Page) -> CmdItem { ContextActions.item(page) }
@@ -664,7 +666,7 @@ struct SettingsPage: View {
     var body: some View {
         // 2.17：快捷键行增加后页面加高，按规范改为「摘要不滚动、详情局部滚动」
         PageScaffold(padding: 20) {
-            PageHeader(title: L.text("设置", "Settings"), sub: L.text("全局快捷键、菜单栏、启动、授权与关于", "Hotkeys, menu bar, startup, license & about"))
+            PageHeader(title: L.text("设置", "Settings"))
         } details: {
             VStack(alignment: .leading, spacing: 14) {
                 SettingsLicenseSection()

@@ -1,1474 +1,857 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mac 一键优化 · 不用重启，也能让卡顿的 Mac 重新跟手</title>
-<meta name="description" content="不用重启，也能让卡顿的 Mac 重新跟手。一键体检找出活动监视器看不到的原因：卡住的 Spotlight 索引、冲突的 VPN、后台虚拟机。开源免费，支持 macOS 13 及以上。">
-<meta name="theme-color" content="#07070a">
-<meta property="og:title" content="Mac 一键优化 · 不用重启，也能让卡顿的 Mac 重新跟手">
-<meta property="og:description" content="v2.34.0 实时监控按应用统计内存变化，资源排行可直达进程明细。支持 macOS 13 及以上。">
-<meta property="og:image" content="icon.png">
-<link rel="icon" href="icon.png">
-<link rel="apple-touch-icon" href="icon.png">
-<style>
-/* ============ tokens ============ */
-:root{
-  --bg:#07070a;
-  --ink:#f4f4f8;
-  --ink-2:#c9c9d6;
-  --mute:#8a8a9e;
-  --mute-2:#6b6b80;
-  --line:rgba(255,255,255,.10);
-  --line-2:rgba(255,255,255,.055);
-  --card:rgba(255,255,255,.035);
-  --card-hi:rgba(255,255,255,.06);
-  --a1:#6d63f5;
-  --a2:#4aa8f8;
-  --a3:#a78bfa;
-  --ok:#3ddc84;
-  --warn:#ffb340;
-  --max:1120px;
-  --ease:cubic-bezier(.22,1,.36,1);
-}
-*{box-sizing:border-box;margin:0;padding:0}
-html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
-body{
-  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
-  background:var(--bg);color:var(--ink);
-  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
-  overflow-x:clip;line-height:1.5;
-}
-a{color:inherit;text-decoration:none}
-img{max-width:100%;display:block}
-::selection{background:rgba(109,99,245,.4)}
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mac 一键优化 — 原生轻量的 macOS 性能与状态工具</title>
+  <meta name="description" content="纯原生 Swift / AppKit 构建的 macOS 性能诊断、实时监控、清理、充电上限、外接屏控制与窗口分区工具。7.5 MB 通用包，零遥测，清理一律先入废纸篓。" />
+  <link rel="icon" type="image/png" href="icon.png" />
+  <script>
+    (function () {
+      var saved = localStorage.getItem('mo-theme');
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #F7F7F5;
+      --surface: #FFFFFF;
+      --surface-subtle: #F1F1EE;
+      --ink: #1A1A18;
+      --ink-secondary: #63635E;
+      --ink-muted: #7C7C75;
+      --border: rgba(26, 26, 24, 0.08);
+      --border-strong: rgba(26, 26, 24, 0.14);
+      --rim: transparent;
+      --accent: #5846D6;
+      --accent-hover: #4B3AC0;
+      --accent-ink: #FFFFFF;
+      --accent-soft: rgba(88, 70, 214, 0.08);
+      --good: #1A7E64;
+      --shadow-card: 0 1px 2px rgba(26, 26, 24, 0.04);
+      --shadow-frame: 0 12px 32px rgba(26, 26, 24, 0.07), 0 1px 2px rgba(26, 26, 24, 0.05);
+      --r-outer: 16px;
+      --r-card: 12px;
+      --r-inner: 10px;
+      --r-control: 8px;
+      --dur-enter: 160ms;
+      --dur-exit: 110ms;
+      --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
 
-/* ============ ambience ============ */
-.ambient{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
-.blob{position:absolute;border-radius:50%;filter:blur(110px);will-change:transform}
-.b1{width:60vw;height:60vw;left:-18vw;top:-22vw;background:radial-gradient(circle,rgba(109,99,245,.55),transparent 68%);opacity:.55;animation:drift1 26s ease-in-out infinite}
-.b2{width:52vw;height:52vw;right:-16vw;top:-8vw;background:radial-gradient(circle,rgba(74,168,248,.42),transparent 68%);opacity:.5;animation:drift2 32s ease-in-out infinite}
-.b3{width:46vw;height:46vw;left:28vw;top:52vh;background:radial-gradient(circle,rgba(167,139,250,.22),transparent 70%);opacity:.45;animation:drift1 38s ease-in-out infinite reverse}
-@keyframes drift1{0%,100%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(6vw,5vh,0) scale(1.12)}}
-@keyframes drift2{0%,100%{transform:translate3d(0,0,0) scale(1.05)}50%{transform:translate3d(-7vw,7vh,0) scale(.92)}}
-.grid-bg{
-  position:fixed;inset:0;z-index:0;pointer-events:none;
-  background-image:linear-gradient(var(--line-2) 1px,transparent 1px),linear-gradient(90deg,var(--line-2) 1px,transparent 1px);
-  background-size:72px 72px;
-  -webkit-mask-image:radial-gradient(ellipse 65% 55% at 50% 22%,#000 10%,transparent 78%);
-  mask-image:radial-gradient(ellipse 65% 55% at 50% 22%,#000 10%,transparent 78%);
-}
-.grain{
-  position:fixed;inset:0;z-index:1;pointer-events:none;opacity:.028;mix-blend-mode:overlay;
-  background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-main{position:relative;z-index:2}
+    html[data-theme="dark"] {
+      --bg: #111110;
+      --surface: #191918;
+      --surface-subtle: #222220;
+      --ink: #F4F4F0;
+      --ink-secondary: #A1A09A;
+      --ink-muted: #82817B;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --rim: rgba(255, 255, 255, 0.08);
+      --accent: #6E5BFF;
+      --accent-hover: #7E6DFF;
+      --accent-ink: #FFFFFF;
+      --accent-soft: rgba(110, 91, 255, 0.16);
+      --good: #34D399;
+      --shadow-card: none;
+      --shadow-frame: 0 16px 40px rgba(0, 0, 0, 0.45);
+    }
 
-/* ============ header ============ */
-.progress{position:fixed;top:0;left:0;height:2px;width:0;z-index:60;background:linear-gradient(90deg,var(--a1),var(--a2),var(--a3));box-shadow:0 0 14px rgba(109,99,245,.9)}
-header{
-  position:fixed;top:0;left:0;right:0;z-index:50;height:66px;
-  display:flex;align-items:center;justify-content:space-between;
-  padding:0 max(22px,calc((100vw - var(--max))/2));
-  transition:background .35s var(--ease),border-color .35s,backdrop-filter .35s,height .35s;
-  border-bottom:1px solid transparent;
-}
-header.scrolled{
-  height:58px;background:rgba(7,7,10,.72);backdrop-filter:saturate(180%) blur(20px);
-  -webkit-backdrop-filter:saturate(180%) blur(20px);border-bottom-color:var(--line-2);
-}
-.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:14.5px;letter-spacing:-.01em;white-space:nowrap}
-.brand img{width:26px;height:26px;border-radius:7px;box-shadow:0 2px 10px rgba(109,99,245,.35)}
-.navlinks{display:flex;align-items:center;gap:30px;font-size:13.5px;color:var(--mute)}
-.navlinks a{position:relative;transition:color .25s}
-.navlinks a:hover{color:var(--ink)}
-.navlinks a::after{content:"";position:absolute;left:0;right:0;bottom:-5px;height:1px;background:linear-gradient(90deg,var(--a1),var(--a2));transform:scaleX(0);transform-origin:left;transition:transform .35s var(--ease)}
-.navlinks a:hover::after{transform:scaleX(1)}
-.right{display:flex;align-items:center;gap:12px}
-.lang{display:flex;background:rgba(255,255,255,.05);border:1px solid var(--line-2);border-radius:999px;padding:3px;position:relative}
-.lang button{border:0;background:none;font:inherit;font-size:11.5px;padding:5px 11px;border-radius:999px;cursor:pointer;color:var(--mute);transition:.25s;letter-spacing:.02em}
-.lang button.on{background:rgba(255,255,255,.12);color:var(--ink)}
-.lang button:hover{color:var(--ink)}
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
 
-/* ============ buttons ============ */
-.btn{
-  position:relative;display:inline-flex;align-items:center;justify-content:center;gap:9px;
-  height:50px;padding:0 26px;border-radius:999px;font-size:14.5px;font-weight:560;
-  letter-spacing:-.005em;white-space:nowrap;cursor:pointer;overflow:hidden;
-  transition:transform .35s var(--ease),box-shadow .35s var(--ease),background .3s,border-color .3s;
-  will-change:transform;
-}
-.btn svg{width:16px;height:16px;flex:none}
-.btn-primary{
-  background:linear-gradient(180deg,#8377ff,#5a51e8);color:#fff;
-  box-shadow:0 12px 34px -10px rgba(109,99,245,.85),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(0,0,0,.15);
-}
-.btn-primary:hover{transform:translateY(-2px);box-shadow:0 18px 44px -12px rgba(109,99,245,1),inset 0 1px 0 rgba(255,255,255,.32)}
-.btn-primary::after{
-  content:"";position:absolute;top:0;bottom:0;left:-40%;width:40%;
-  background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);
-  transform:skewX(-18deg) translateX(-180%);transition:transform .9s var(--ease);
-}
-.btn-primary:hover::after{transform:skewX(-18deg) translateX(520%)}
-.btn-ghost{background:rgba(255,255,255,.045);color:var(--ink);border:1px solid var(--line);backdrop-filter:blur(10px)}
-.btn-ghost:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.18);transform:translateY(-2px)}
-.btn-sm{height:36px;padding:0 16px;font-size:12.5px}
+    html {
+      scroll-behavior: smooth;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
 
-/* ============ eyebrow / headings ============ */
-.eyebrow{
-  display:inline-flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.14em;
-  text-transform:uppercase;color:var(--mute);font-weight:600;margin-bottom:22px;
-}
-.eyebrow::before{content:"";width:22px;height:1px;background:linear-gradient(90deg,var(--a1),transparent)}
-.eyebrow .dotp{width:5px;height:5px;border-radius:50%;background:var(--a2);box-shadow:0 0 10px var(--a2);animation:pulse 2.4s ease-in-out infinite}
-@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.75)}}
-h2{font-size:clamp(28px,4.4vw,50px);font-weight:600;letter-spacing:-.035em;line-height:1.1;text-wrap:balance}
-h3{font-size:16.5px;font-weight:600;letter-spacing:-.015em;text-wrap:balance}
-.lead{color:var(--mute);font-size:16.5px;line-height:1.72;margin-top:18px;max-width:620px}
-.grad-text{background:linear-gradient(96deg,#8f86ff 0%,#4aa8f8 48%,#c4b5fd 100%);-webkit-background-clip:text;background-clip:text;color:transparent;background-size:200% 100%;animation:sheen 9s ease-in-out infinite}
-@keyframes sheen{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 15px;
+      font-weight: 400;
+      line-height: 1.6;
+      transition: background-color var(--dur-enter) var(--ease-out), color var(--dur-enter) var(--ease-out);
+    }
 
-/* ============ layout ============ */
-.wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
-section{position:relative;padding:clamp(84px,10vw,150px) 0;scroll-margin-top:72px}
-.sec-head{max-width:720px}
-.sec-head.center{margin:0 auto;text-align:center}
-.sec-head.center .lead{margin-left:auto;margin-right:auto}
-.sec-head.center .eyebrow::before{display:none}
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
 
-/* ============ product film ============ */
-.promo{padding:clamp(56px,7vw,96px) 0;scroll-margin-top:84px}
-.promo .wrap{max-width:1088px}
-.promo-head{display:flex;justify-content:space-between;align-items:end;gap:24px;margin-bottom:24px}
-.promo-head h2{font-size:clamp(27px,4vw,42px);margin-top:12px}
-.promo-note{color:var(--mute);font-size:13px;white-space:nowrap}
-.film{position:relative;aspect-ratio:16/9;border-radius:20px;overflow:hidden;background:#080a10;border:1px solid var(--line);box-shadow:0 24px 70px rgba(0,0,0,.25)}
-.film video{display:block;width:100%;height:100%;object-fit:contain}
-.film-start{position:absolute;inset:0 0 48px;display:grid;place-items:center;border:0;background:transparent;cursor:pointer;color:white}
-.film-start[hidden]{display:none}
-.film-start svg{width:76px;height:76px;padding:24px;border-radius:50%;background:rgba(12,13,22,.72);border:1px solid rgba(255,255,255,.45);box-shadow:0 8px 36px rgba(0,0,0,.3);transition:background .2s}
-.film-start:hover svg{background:#6d63f5}
-.film-start:focus-visible{outline:3px solid #b9b3ff;outline-offset:-6px;border-radius:18px}
-.film-foot{display:flex;justify-content:space-between;gap:16px;align-items:start;margin-top:16px;color:var(--mute);font-size:13px;line-height:1.7}
-.film-foot p{margin:0;max-width:640px}
-.film-foot a{text-decoration:underline;text-underline-offset:4px;white-space:nowrap}
-.film-error{margin-top:12px;color:#ffb4a9;font-size:13px}
-@media(max-width:600px){.promo-head{align-items:start;flex-direction:column;gap:8px}.promo-head h2{font-size:28px}.film{border-radius:12px}.film-start svg{width:60px;height:60px;padding:18px}.film-foot{flex-direction:column;gap:8px}}
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
 
-/* ============ hero ============ */
-.hero{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:116px 24px 0;overflow:hidden}
-.hero-inner{max-width:960px;position:relative;z-index:2}
-.badge{
-  display:inline-flex;align-items:center;gap:9px;height:32px;padding:0 14px 0 11px;border-radius:999px;
-  background:rgba(255,255,255,.05);border:1px solid var(--line);font-size:12px;color:var(--ink-2);
-  backdrop-filter:blur(10px);letter-spacing:.01em;
-}
-.badge b{color:var(--ink);font-weight:600}
-.badge .led{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok);animation:pulse 2.4s ease-in-out infinite}
-h1{
-  margin-top:24px;font-size:clamp(34px,5.6vw,68px);font-weight:650;letter-spacing:-.042em;line-height:1.05;text-wrap:balance;
-}
-html[lang="zh-CN"] h1{letter-spacing:-.026em}
-html[lang="zh-CN"] h2{letter-spacing:-.02em}
-html[lang="zh-CN"] .quote{letter-spacing:-.022em;line-height:1.4}
-h1 .line{display:block}
-.rot{display:inline-block;position:relative;min-width:1.9em;text-align:left;vertical-align:baseline}
-.rot span{display:inline-block;background:linear-gradient(100deg,#8f86ff,#4aa8f8 60%,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent;animation:rotIn .62s var(--ease)}
-@keyframes rotIn{0%{opacity:0;filter:blur(14px);transform:translateY(.42em) scale(.92)}100%{opacity:1;filter:blur(0);transform:translateY(0) scale(1)}}
-.hero p.sub{margin:26px auto 0;max-width:600px;font-size:clamp(15px,1.7vw,18px);line-height:1.7;color:var(--mute)}
-.hero-cta{margin-top:36px;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap}
-.hero-meta{margin-top:20px;font-size:12px;color:var(--mute-2);letter-spacing:.02em}
-.hero-meta i{font-style:normal;margin:0 9px;opacity:.45}
+    /* Tone UI 双环键盘焦点 */
+    a:focus-visible,
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: var(--r-control);
+    }
 
-/* entrance */
-.rise{opacity:0;transform:translateY(26px);animation:rise .95s var(--ease) forwards;animation-delay:var(--d,0s)}
-@keyframes rise{to{opacity:1;transform:none}}
-.pop{opacity:0;transform:scale(.9);animation:pop .9s var(--ease) forwards;animation-delay:var(--d,0s)}
-@keyframes pop{to{opacity:1;transform:none}}
+    .wrap {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
 
-/* ============ hero visual ============ */
-.hero-visual{position:relative;width:min(880px,100%);margin:clamp(42px,5vw,62px) auto 0;perspective:1600px;z-index:2}
-.hv-glow{
-  position:absolute;left:50%;top:12%;width:78%;height:70%;transform:translateX(-50%);
-  background:radial-gradient(ellipse at center,rgba(109,99,245,.55),rgba(74,168,248,.18) 45%,transparent 72%);
-  filter:blur(60px);pointer-events:none;
-}
-.tilt{transform-style:preserve-3d;transition:transform .5s var(--ease);will-change:transform}
-.float{animation:float 9s ease-in-out infinite}
-@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
-.win{
-  position:relative;z-index:1;background:#fff;border-radius:16px;overflow:hidden;text-align:left;
-  box-shadow:0 2px 0 rgba(255,255,255,.5) inset,0 50px 120px -30px rgba(0,0,0,.95),0 0 0 1px rgba(255,255,255,.14),0 0 90px -20px rgba(109,99,245,.5);
-}
-.win-bar{height:42px;display:flex;align-items:center;gap:8px;padding:0 16px;background:linear-gradient(180deg,#fbfbfd,#f4f4f7);border-bottom:1px solid #e9e9ee}
-.win-bar i{width:11px;height:11px;border-radius:50%;display:block}
-.win-bar i:nth-child(1){background:#ff5f57}.win-bar i:nth-child(2){background:#febc2e}.win-bar i:nth-child(3){background:#28c840}
-.win-title{flex:1;text-align:center;font-size:12px;color:#8b8f9b;font-weight:500;margin-right:44px}
-.win-body{display:grid;grid-template-columns:auto 1fr;gap:26px;padding:24px 26px 20px;align-items:center}
-.ring-wrap{position:relative;width:136px;height:136px;flex:none}
-.ring{width:136px;height:136px;transform:rotate(-90deg)}
-.ring circle{fill:none;stroke-width:9;stroke-linecap:round}
-.ring .bgc{stroke:#eeedf6}
-.ring .fgc{stroke:url(#rg);stroke-dasharray:326.7;stroke-dashoffset:326.7;transition:stroke-dashoffset 2s var(--ease) .3s}
-.ring-num{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
-.ring-num b{font-size:40px;font-weight:650;letter-spacing:-.045em;color:#14141a;line-height:1;font-variant-numeric:tabular-nums}
-.ring-num small{font-size:10.5px;color:#8b8f9b;letter-spacing:.04em}
-.issues{display:flex;flex-direction:column;gap:0;min-width:0}
-.issue{display:flex;align-items:center;gap:11px;padding:12px 0;border-bottom:1px solid #f1f1f5;font-size:13px;color:#26262e;opacity:0;transform:translateX(10px);animation:issueIn .6s var(--ease) forwards}
-.issue:nth-child(1){animation-delay:.75s}.issue:nth-child(2){animation-delay:.9s}.issue:nth-child(3){animation-delay:1.05s}
-@keyframes issueIn{to{opacity:1;transform:none}}
-.issue:last-child{border-bottom:0}
-.issue em{flex:1;font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.idot{width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none;box-shadow:0 0 0 3px rgba(255,179,64,.16)}
-.sw{width:30px;height:17px;border-radius:9px;background:linear-gradient(180deg,#8377ff,#5a51e8);position:relative;flex:none;transition:.3s}
-.sw::after{content:"";position:absolute;right:2px;top:2px;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25)}
-.sw.off{background:#dcdce4}
-.sw.off::after{left:2px;right:auto}
-.win-foot{display:flex;align-items:center;justify-content:space-between;padding:0 26px 22px}
-.win-foot span{font-size:12px;color:#8b8f9b}
-.mini-btn{
-  height:34px;padding:0 16px;border:0;border-radius:999px;font:inherit;font-size:12.5px;font-weight:560;color:#fff;cursor:pointer;
-  background:linear-gradient(180deg,#8377ff,#5a51e8);box-shadow:0 6px 16px -4px rgba(109,99,245,.8);
-}
-.chip{
-  position:absolute;right:-22px;top:-34px;z-index:3;display:flex;align-items:center;gap:10px;
-  height:38px;padding:0 15px;border-radius:999px;font-size:11.5px;color:var(--ink);
-  background:rgba(20,20,28,.82);border:1px solid rgba(255,255,255,.13);
-  backdrop-filter:blur(18px);box-shadow:0 16px 40px -12px rgba(0,0,0,.9);
-}
-.chip b{font-variant-numeric:tabular-nums;font-weight:600}
-.chip .bars{display:flex;gap:2.5px;align-items:flex-end;height:13px}
-.chip .bars i{width:2.5px;border-radius:2px;background:linear-gradient(180deg,var(--a2),var(--a1));animation:eq 1.4s ease-in-out infinite}
-.chip .bars i:nth-child(1){height:40%;animation-delay:0s}
-.chip .bars i:nth-child(2){height:75%;animation-delay:.15s}
-.chip .bars i:nth-child(3){height:55%;animation-delay:.3s}
-.chip .bars i:nth-child(4){height:95%;animation-delay:.45s}
-.chip .bars i:nth-child(5){height:35%;animation-delay:.6s}
-@keyframes eq{0%,100%{transform:scaleY(.45)}50%{transform:scaleY(1)}}
-.chip2{
-  position:absolute;left:-30px;bottom:-18px;z-index:3;display:flex;align-items:center;gap:8px;
-  height:34px;padding:0 14px;border-radius:999px;font-size:11.5px;color:#d6d6e4;
-  background:rgba(20,20,28,.82);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(18px);
-  box-shadow:0 16px 40px -12px rgba(0,0,0,.9);
-}
-.chip2 svg{width:13px;height:13px;color:var(--ok)}
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
 
-.scroll-hint{
-  margin:clamp(36px,5vw,56px) auto 46px;display:flex;flex-direction:column;align-items:center;gap:10px;
-  font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--mute-2);
-}
-.scroll-hint .bar{width:1px;height:38px;background:linear-gradient(180deg,rgba(255,255,255,.35),transparent);position:relative;overflow:hidden}
-.scroll-hint .bar::after{content:"";position:absolute;top:-38px;left:0;width:1px;height:38px;background:linear-gradient(180deg,transparent,#fff);animation:scrolldot 2.2s ease-in-out infinite}
-@keyframes scrolldot{0%{top:-38px}70%,100%{top:38px}}
+    /* 顶部导航：诚实实色，不堆毛玻璃噪点 */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+    }
 
-/* ============ marquee ============ */
-.marquee{position:relative;padding:0;border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2);background:rgba(255,255,255,.018);overflow:hidden}
-.marquee::before,.marquee::after{content:"";position:absolute;top:0;bottom:0;width:140px;z-index:2;pointer-events:none}
-.marquee::before{left:0;background:linear-gradient(90deg,var(--bg),transparent)}
-.marquee::after{right:0;background:linear-gradient(270deg,var(--bg),transparent)}
-.mq-track{display:flex;width:max-content;animation:mq 42s linear infinite}
-.marquee:hover .mq-track{animation-play-state:paused}
-@keyframes mq{to{transform:translateX(-50%)}}
-.mq-item{display:flex;align-items:center;gap:14px;padding:22px 26px;font-size:14px;color:var(--mute);white-space:nowrap}
-.mq-item::after{content:"";width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.2);margin-left:12px}
-.mq-item b{color:var(--ink-2);font-weight:500;opacity:.85}
+    .topbar-inner {
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
 
-/* ============ reveal ============ */
-.rv{opacity:0;transform:translateY(30px);transition:opacity 1s var(--ease),transform 1s var(--ease);transition-delay:var(--d,0s)}
-.rv.in{opacity:1;transform:none}
-@media(prefers-reduced-motion:reduce){
-  .rv{opacity:1!important;transform:none!important;transition:none!important}
-  .rise,.pop{animation:none!important;opacity:1!important;transform:none!important}
-  .float,.blob,.mq-track,.grad-text,.chip .bars i,.eyebrow .dotp,.badge .led{animation:none!important}
-  .rot span{animation:none!important}
-}
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
 
-/* ============ problem ============ */
-.cards3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:56px}
-.pcard{
-  position:relative;padding:30px 26px 32px;border-radius:20px;border:1px solid var(--line-2);
-  background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.015));
-  overflow:hidden;transition:transform .5s var(--ease),border-color .4s,background .4s;
-}
-.pcard:hover{transform:translateY(-4px);border-color:rgba(255,255,255,.16);background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.02))}
-.pcard .num{
-  font-size:11px;letter-spacing:.18em;color:var(--mute-2);font-weight:600;margin-bottom:26px;display:block;
-}
-.pcard .num em{font-style:normal;background:linear-gradient(100deg,var(--a1),var(--a2));-webkit-background-clip:text;background-clip:text;color:transparent}
-.pcard h3{margin-bottom:11px}
-.pcard p{font-size:13.8px;line-height:1.72;color:var(--mute)}
-.pcard::after{
-  content:"";position:absolute;left:0;right:0;top:0;height:1px;
-  background:linear-gradient(90deg,transparent,rgba(255,255,255,.28),transparent);opacity:0;transition:opacity .4s;
-}
-.pcard:hover::after{opacity:1}
-.quote{
-  margin:clamp(56px,7vw,90px) auto 0;max-width:820px;text-align:center;
-  font-size:clamp(22px,3.4vw,38px);font-weight:600;letter-spacing:-.035em;line-height:1.32;
-}
-.quote span{display:block;color:var(--mute-2);font-size:clamp(15px,1.8vw,19px);font-weight:400;letter-spacing:-.01em;margin-top:20px;line-height:1.7}
+    .brand img {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      display: block;
+    }
 
-/* ============ core showcase ============ */
-.core{display:grid;grid-template-columns:1fr 1.05fr;gap:clamp(40px,6vw,80px);align-items:center;margin-top:20px}
-.steps{display:flex;flex-direction:column;gap:0;margin-top:38px;border-top:1px solid var(--line-2)}
-.step{display:flex;gap:18px;padding:22px 0;border-bottom:1px solid var(--line-2)}
-.step .n{
-  width:28px;height:28px;flex:none;border-radius:9px;display:grid;place-items:center;
-  font-size:12px;font-weight:650;color:var(--ink);background:rgba(255,255,255,.06);
-  border:1px solid var(--line);letter-spacing:0;
-}
-.step b{display:block;font-size:14.5px;font-weight:600;margin-bottom:5px}
-.step p{font-size:13.5px;line-height:1.68;color:var(--mute)}
-.panel{
-  position:relative;border-radius:24px;padding:22px;
-  background:linear-gradient(160deg,rgba(255,255,255,.07),rgba(255,255,255,.015));
-  border:1px solid var(--line);overflow:hidden;
-  box-shadow:0 40px 90px -40px rgba(0,0,0,.9);
-}
-.panel::before{
-  content:"";position:absolute;inset:-40% -20% auto -20%;height:80%;
-  background:radial-gradient(ellipse at center,rgba(109,99,245,.35),transparent 62%);
-  filter:blur(50px);pointer-events:none;
-}
-.panel .inner{position:relative;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 20px 50px -20px rgba(0,0,0,.6)}
-.p-head{display:flex;align-items:center;gap:12px;padding:18px 18px 16px;border-bottom:1px solid #f0f0f5}
-.p-score{
-  width:46px;height:46px;border-radius:13px;display:grid;place-items:center;flex:none;
-  background:linear-gradient(160deg,#fff4e3,#ffe8c7);color:#d98200;font-weight:700;font-size:16px;
-  font-variant-numeric:tabular-nums;letter-spacing:-.03em;
-}
-.p-head .t{font-size:12.5px;font-weight:600;color:#1b1b22;line-height:1.35}
-.p-head .t small{display:block;font-weight:400;color:#8b8f9b;font-size:11px;margin-top:2px}
-.p-body{padding:6px 18px}
-.p-row{display:flex;align-items:center;gap:11px;padding:12px 0;border-bottom:1px solid #f3f3f7;font-size:12.5px;color:#2b2b34}
-.p-row:last-child{border-bottom:0}
-.p-row em{flex:1;font-style:normal}
-.p-row em small{display:block;color:#8b8f9b;font-size:10.5px;margin-top:2px}
-.tag{font-size:10.5px;padding:3px 9px;border-radius:999px;background:#efedff;color:#5a51e8;font-weight:600;flex:none}
-.tag.g{background:#e6f8ee;color:#129c5a}
-.p-foot{display:flex;justify-content:flex-end;padding:12px 18px 18px}
-.p-foot .mini-btn{height:32px;font-size:12px}
-.shine-line{position:absolute;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.4),transparent);animation:sweep 6s ease-in-out infinite}
-@keyframes sweep{0%,100%{top:0;opacity:0}10%{opacity:1}50%{top:100%;opacity:.6}60%,90%{opacity:0}}
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
 
-/* ============ vs band ============ */
-.vs-band{padding:0 0 clamp(84px,10vw,150px)}
-.vs{display:grid;grid-template-columns:1fr 1fr;gap:clamp(20px,4vw,56px);position:relative}
-.vs::after{
-  content:"VS";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-  width:40px;height:40px;border-radius:50%;display:grid;place-items:center;
-  font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--mute);
-  background:#0b0b11;border:1px solid var(--line);z-index:3;
-  box-shadow:0 0 0 6px rgba(7,7,10,.9);
-}
-.vs-card{position:relative;padding:clamp(26px,3vw,34px);border-radius:22px;border:1px solid var(--line-2);overflow:hidden}
-.vs-card.old{background:linear-gradient(180deg,rgba(255,255,255,.022),rgba(255,255,255,.006))}
-.vs-card.new{
-  background:linear-gradient(165deg,rgba(109,99,245,.16),rgba(74,168,248,.05) 60%,rgba(255,255,255,.02));
-  border-color:rgba(140,130,255,.32);
-  box-shadow:0 34px 80px -44px rgba(109,99,245,.95),inset 0 1px 0 rgba(255,255,255,.13);
-}
-.vs-card.new::before{
-  content:"";position:absolute;inset:-50% -20% auto -20%;height:90%;pointer-events:none;
-  background:radial-gradient(ellipse at center,rgba(109,99,245,.3),transparent 62%);filter:blur(40px);
-}
-.vs-tag{
-  position:relative;display:inline-flex;align-items:center;gap:7px;font-size:10.5px;letter-spacing:.12em;
-  text-transform:uppercase;font-weight:650;padding:5px 11px;border-radius:999px;margin-bottom:18px;
-}
-.vs-card.old .vs-tag{background:rgba(255,255,255,.05);color:var(--mute);border:1px solid var(--line-2)}
-.vs-card.new .vs-tag{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.2)}
-.vs-card h3{position:relative;font-size:clamp(17px,1.9vw,21px);margin-bottom:22px;letter-spacing:-.02em;line-height:1.35}
-.vs-card.old h3{color:var(--mute)}
-.vs-card ul{position:relative;list-style:none;display:flex;flex-direction:column;gap:13px}
-.vs-card li{display:flex;gap:11px;font-size:13.5px;line-height:1.6;color:var(--mute);align-items:flex-start}
-.vs-card.new li{color:var(--ink-2)}
-.vs-card li i{
-  flex:none;width:17px;height:17px;border-radius:50%;display:grid;place-items:center;
-  margin-top:2px;font-size:9.5px;font-style:normal;font-weight:800;line-height:1;
-}
-.vs-card.old li i{background:rgba(255,255,255,.055);color:#75758c}
-.vs-card.new li i{background:rgba(61,220,132,.16);color:var(--ok)}
+    .nav-links a {
+      transition: color var(--dur-exit) var(--ease-out);
+    }
 
-/* ============ bento ============ */
-.bento{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:56px}
-.card{
-  position:relative;display:flex;flex-direction:column;padding:26px 24px;border-radius:20px;border:1px solid var(--line-2);
-  background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.012));
-  overflow:hidden;transition:transform .5s var(--ease),border-color .4s;
-  isolation:isolate;
-}
-.card::before{
-  content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;opacity:0;transition:opacity .4s;
-  background:radial-gradient(320px circle at var(--mx,50%) var(--my,50%),rgba(109,99,245,.22),transparent 62%);
-}
-.card:hover{transform:translateY(-4px);border-color:rgba(255,255,255,.17)}
-.card:hover::before{opacity:1}
-.card .ic{
-  width:38px;height:38px;border-radius:11px;display:grid;place-items:center;margin-bottom:20px;
-  background:linear-gradient(160deg,rgba(109,99,245,.28),rgba(74,168,248,.14));
-  border:1px solid rgba(255,255,255,.1);color:#c9c6ff;
-  box-shadow:0 6px 20px -8px rgba(109,99,245,.8);
-}
-.card .ic svg{width:19px;height:19px}
-.card h3{margin-bottom:8px}
-.card p{font-size:13.2px;line-height:1.68;color:var(--mute)}
-.card.wide{grid-column:span 2}
-.card .mini{margin-top:auto;padding-top:20px;display:flex;gap:6px;flex-wrap:wrap}
-.card .mini span{
-  font-size:10px;padding:4px 8px;border-radius:7px;background:rgba(255,255,255,.045);color:var(--mute-2);
-  border:1px solid var(--line-2);letter-spacing:.06em;font-weight:600;font-variant-numeric:tabular-nums;
-  transition:.3s;
-}
-.card:hover .mini span{color:var(--ink-2);border-color:rgba(255,255,255,.13);background:rgba(255,255,255,.075)}
+    .nav-links a:hover {
+      color: var(--ink);
+    }
 
-/* ============ stack gallery ============ */
-.stack{position:relative;margin-top:56px}
-.scard{
-  position:relative;margin-bottom:34px;
-  display:grid;grid-template-columns:1fr 1.15fr;gap:clamp(24px,4vw,54px);align-items:center;
-  padding:clamp(24px,3vw,40px);border-radius:26px;
-  background:linear-gradient(160deg,rgba(255,255,255,.075),rgba(255,255,255,.02));
-  border:1px solid var(--line);
-  box-shadow:0 40px 100px -40px rgba(0,0,0,1),inset 0 1px 0 rgba(255,255,255,.07);
-}
-.scard::after{
-  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
-  background:rgba(7,7,10,.55);opacity:0;display:none;
-}
-.scard .st{padding-left:6px;position:relative;z-index:1}
-.scard .st h3{font-size:clamp(19px,2.2vw,25px);letter-spacing:-.025em;margin-bottom:12px;font-weight:600}
-.scard .st p{font-size:13.8px;line-height:1.75;color:var(--mute)}
-.scard .st .k{display:inline-flex;align-items:center;gap:7px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute-2);margin-bottom:16px;font-weight:600}
-.scard .st .k i{width:5px;height:5px;border-radius:50%;background:var(--a2);box-shadow:0 0 8px var(--a2)}
-.shot{
-  position:relative;border-radius:14px;overflow:hidden;background:#fff;
-  box-shadow:0 30px 70px -25px rgba(0,0,0,.95),0 0 0 1px rgba(255,255,255,.13),0 0 60px -18px rgba(109,99,245,.45);
-  z-index:1;
-}
-.shot img{width:100%;height:auto;display:block}
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
 
-/* ============ safety ============ */
-.safety{display:grid;grid-template-columns:1.05fr 1fr;gap:clamp(36px,6vw,80px);align-items:center}
-.slist{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.sitem{
-  padding:22px 20px;border-radius:16px;border:1px solid var(--line-2);
-  background:rgba(255,255,255,.028);transition:.4s var(--ease);
-}
-.sitem:hover{background:rgba(255,255,255,.055);border-color:rgba(255,255,255,.14);transform:translateY(-3px)}
-.sitem .ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;margin-bottom:14px;background:rgba(61,220,132,.12);color:var(--ok);border:1px solid rgba(61,220,132,.18)}
-.sitem .ic svg{width:16px;height:16px}
-.sitem b{display:block;font-size:14px;font-weight:600;margin-bottom:6px;letter-spacing:-.01em}
-.sitem p{font-size:12.5px;line-height:1.62;color:var(--mute)}
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: var(--r-control);
+      font-size: 14px;
+      font-weight: 500;
+      border: 1px solid transparent;
+      white-space: nowrap;
+      transition: background-color var(--dur-exit) var(--ease-out),
+                  border-color var(--dur-exit) var(--ease-out),
+                  color var(--dur-exit) var(--ease-out),
+                  transform var(--dur-exit) var(--ease-out);
+    }
 
-/* ============ install ============ */
-.install{display:grid;grid-template-columns:1fr 1fr;gap:clamp(36px,6vw,70px);align-items:center}
-.steps3{counter-reset:s;list-style:none;margin-top:34px}
-.steps3 li{
-  counter-increment:s;position:relative;padding:0 0 24px 46px;font-size:14px;line-height:1.72;color:var(--ink-2);
-}
-.steps3 li:not(:last-child)::before{
-  content:"";position:absolute;left:13px;top:28px;bottom:0;width:1px;background:linear-gradient(180deg,var(--line),transparent);
-}
-.steps3 li::after{
-  content:counter(s);position:absolute;left:0;top:-2px;width:27px;height:27px;border-radius:50%;
-  display:grid;place-items:center;font-size:12px;font-weight:650;color:var(--ink);
-  background:rgba(255,255,255,.06);border:1px solid var(--line);
-}
-.steps3 li:last-child{padding-bottom:0}
-.codebox{
-  margin-top:16px;border-radius:12px;border:1px solid var(--line);overflow:hidden;background:#0c0c12;
-  box-shadow:0 20px 50px -25px rgba(0,0,0,.9);
-}
-.codebox .cb-bar{display:flex;align-items:center;gap:6px;padding:9px 13px;border-bottom:1px solid var(--line-2);background:rgba(255,255,255,.025)}
-.codebox .cb-bar i{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.14)}
-.codebox .cb-bar span{margin-left:auto;font-size:10.5px;color:var(--mute-2);letter-spacing:.06em}
-.codebox pre{padding:14px 58px 14px 15px;font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.75;color:#b9b9cc;white-space:pre-wrap;overflow-wrap:anywhere}
-.codebox pre .p{color:var(--a2)}
-.codebox pre .s{color:#9ce8b8}
-.copy{
-  position:absolute;right:10px;bottom:10px;font:inherit;font-size:10.5px;padding:5px 10px;border-radius:7px;
-  background:rgba(255,255,255,.08);border:1px solid var(--line);color:var(--mute);cursor:pointer;transition:.25s;
-}
-.copy:hover{background:rgba(255,255,255,.15);color:var(--ink)}
+    .btn:active {
+      transform: scale(0.98);
+    }
 
-/* ============ final ============ */
-.final{text-align:center;padding:clamp(96px,12vw,180px) 0 clamp(80px,9vw,130px);position:relative;overflow:hidden}
-.final::before{
-  content:"";position:absolute;left:50%;top:44%;width:min(900px,120vw);height:520px;transform:translate(-50%,-50%);
-  background:radial-gradient(ellipse at center,rgba(109,99,245,.30),rgba(74,168,248,.1) 42%,transparent 70%);
-  filter:blur(50px);pointer-events:none;
-}
-.final .wrap{position:relative}
-.final h2{font-size:clamp(32px,5.6vw,64px);letter-spacing:-.045em;line-height:1.06}
-.final .lead{margin:24px auto 0;max-width:520px}
-.final .hero-cta{margin-top:36px}
-.appicon{
-  width:82px;height:82px;border-radius:20px;margin:0 auto 34px;display:block;
-  box-shadow:0 22px 50px -16px rgba(109,99,245,.85),0 0 0 1px rgba(255,255,255,.12);
-}
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
 
-/* ============ footer ============ */
-footer{position:relative;z-index:2;border-top:1px solid var(--line-2);padding:34px 0 44px}
-.foot{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;font-size:12px;color:var(--mute-2)}
-.foot nav{display:flex;gap:22px}
-.foot a{transition:color .25s}
-.foot a:hover{color:var(--ink)}
-.foot .fb{display:flex;align-items:center;gap:8px}
-.foot .fb img{width:18px;height:18px;border-radius:5px;opacity:.85}
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
 
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
 
-/* ============ menu bar / live monitor / light-dark ============ */
-.duo{display:grid;grid-template-columns:1fr 1.05fr;gap:clamp(28px,5vw,64px);align-items:center;margin-top:56px}
-.duo.rev{grid-template-columns:1.25fr 1fr}
-.glass{padding:clamp(18px,2.4vw,30px);border-radius:26px;background:linear-gradient(160deg,rgba(255,255,255,.075),rgba(255,255,255,.02));border:1px solid var(--line);box-shadow:0 40px 100px -40px rgba(0,0,0,1),inset 0 1px 0 rgba(255,255,255,.07)}
-.glass img{width:100%;height:auto;display:block;border-radius:14px}
-.panel-shot{max-width:400px;margin:0 auto}
-.mb{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:22px 0 26px}
-.mb-bar{display:inline-flex;align-items:center;gap:16px;padding:7px 14px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid var(--line-2);font-size:12.5px;color:var(--ink-2);font-variant-numeric:tabular-nums}
-.mb-bar .on{padding:3px 8px;border-radius:6px;background:rgba(109,99,245,.32);color:#fff;font-weight:600}
-.mb-bar .batt{display:inline-flex;align-items:center;gap:3px}
-.mb-bar .batt b{display:inline-block;width:24px;height:11px;border:1px solid rgba(255,255,255,.5);border-radius:3px;position:relative}
-.mb-bar .batt b::after{content:"";position:absolute;left:2px;top:2px;bottom:2px;width:76%;border-radius:1px;background:#3bc47a}
-.fx{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.fx div{padding:14px 16px;border-radius:16px;background:rgba(255,255,255,.04);border:1px solid var(--line-2)}
-.fx b{display:block;font-size:14px;margin-bottom:4px;color:var(--ink)}
-.fx span{font-size:12.6px;line-height:1.6;color:var(--mute)}
-.fx i{font-style:normal;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:6px;margin-right:7px;font-size:11px;font-weight:700;background:rgba(109,99,245,.3);color:#d9d6ff;vertical-align:1px}
-.actions-shot{margin:16px auto 0;max-width:400px;padding:6px;border-radius:18px;background:rgba(120,120,140,.14);border:1px solid rgba(140,140,160,.18);box-shadow:0 12px 30px -12px rgba(0,0,0,.35)}
-.actions-shot img{border-radius:13px}
-.actions-cap{text-align:center;font-size:12px;color:var(--mute);margin-top:10px}
-.metrics{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
-.metrics span{font-size:12px;padding:6px 11px;border-radius:999px;background:rgba(255,255,255,.05);border:1px solid var(--line-2);color:var(--ink-2)}
-.live{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.08em;color:#7be3a6;margin-bottom:14px}
-.live i{width:8px;height:8px;border-radius:50%;background:#3bd17f;box-shadow:0 0 0 0 rgba(59,209,127,.6);animation:livepulse 1.8s ease-out infinite}
-@keyframes livepulse{0%{box-shadow:0 0 0 0 rgba(59,209,127,.55)}100%{box-shadow:0 0 0 10px rgba(59,209,127,0)}}
-@media(prefers-reduced-motion:reduce){.live i{animation:none}}
-.cmp{margin-top:56px}
-.cmp-frame{position:relative;border-radius:16px;overflow:hidden;line-height:0}
-.cmp-frame img{width:100%;height:auto;display:block}
-.cmp-frame .top{position:absolute;inset:0;clip-path:inset(0 0 0 var(--x,50%))}
-.cmp-line{position:absolute;top:0;bottom:0;left:var(--x,50%);width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 12px rgba(0,0,0,.5);pointer-events:none}
-.cmp-line::after{content:"⇆";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:34px;height:34px;border-radius:50%;background:#fff;color:#333;display:grid;place-items:center;font-size:15px;line-height:34px;text-align:center}
-.cmp-range{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
-.cmp-tags{display:flex;justify-content:space-between;margin-top:14px;font-size:12px;color:var(--mute);letter-spacing:.06em}
-.cmp-stack{display:none}
-@media(max-width:880px){
-  .duo,.duo.rev{grid-template-columns:1fr}
-  .duo .glass{order:-1}
-  .fx{grid-template-columns:1fr}
-  .cmp-frame{display:none}.cmp-tags{display:none}
-  .cmp-stack{display:grid;gap:14px}
-  .cmp-stack figure{margin:0}
-  .cmp-stack figcaption{font-size:12px;color:var(--mute);margin-top:8px;text-align:center}
-}
+    .btn-secondary:hover {
+      background: var(--surface-subtle);
+    }
 
-/* ============ responsive ============ */
-@media(max-width:1000px){
-  .bento{grid-template-columns:repeat(2,1fr)}
-  .card.wide{grid-column:span 2}
-}
-@media(max-width:880px){
-  .navlinks{display:none}
-  .core,.safety,.install{grid-template-columns:1fr}
-  .vs{grid-template-columns:1fr;gap:16px}
-  .vs::after{display:none}
-  .core .panel{order:-1}
-  .scard{position:static;transform:none!important;grid-template-columns:1fr;margin-bottom:22px}
-  .scard::after{display:none}
-  .scard .shot{order:-1}
-  .cards3{grid-template-columns:1fr}
-  .win-body{grid-template-columns:1fr;justify-items:center;gap:18px;padding:22px}
-  .issues{width:100%}
-  .issue em{font-size:12px}
-  .chip{right:6px;top:-20px;transform:scale(.9);transform-origin:right top}
-  .chip2{display:none}
-  .slist{grid-template-columns:1fr}
-}
-@media(max-width:640px){
-  .bento{grid-template-columns:1fr}
-  .card.wide{grid-column:span 1}
-  h1{letter-spacing:-.035em}
-  .hero{padding-top:112px}
-  .brand span{display:none}
-  .foot{flex-direction:column;align-items:flex-start;gap:16px}
-}
-</style>
+    .btn-icon {
+      width: 36px;
+      padding: 0;
+      background: transparent;
+      border-color: var(--border);
+      color: var(--ink-secondary);
+    }
+
+    .btn-icon:hover {
+      background: var(--surface-subtle);
+      color: var(--ink);
+    }
+
+    .btn-lg {
+      height: 44px;
+      padding: 0 20px;
+      font-size: 15px;
+    }
+
+    /* Hero：90/9/1 克制留白 */
+    .hero {
+      padding: 72px 0 56px;
+    }
+
+    .hero-head {
+      max-width: 680px;
+    }
+
+    .hero h1 {
+      margin: 0;
+      font-size: clamp(32px, 5vw, 48px);
+      font-weight: 600;
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+    }
+
+    .hero-lead {
+      margin: 18px 0 0;
+      font-size: 17px;
+      font-weight: 400;
+      line-height: 1.65;
+      color: var(--ink-secondary);
+    }
+
+    .hero-cta {
+      margin-top: 28px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .hero-meta {
+      margin-top: 14px;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    /* 实机画框：同心圆角 Outer 16px - pad 6px = Inner 10px */
+    .stage {
+      margin-top: 44px;
+      padding: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: inset 0 1px 0 var(--rim), var(--shadow-frame);
+      border-radius: var(--r-outer);
+    }
+
+    .stage-img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: var(--r-inner);
+      background: var(--surface-subtle);
+    }
+
+    .stage-img.dark-only { display: none; }
+    html[data-theme="dark"] .stage-img.light-only { display: none; }
+    html[data-theme="dark"] .stage-img.dark-only { display: block; }
+
+    /* 核心指标条：无套娃边框，细线分隔 */
+    .metrics {
+      padding: 40px 0;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 24px;
+    }
+
+    .metric-val {
+      font-size: 26px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      color: var(--ink);
+    }
+
+    .metric-label {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+
+    /* 区块通用 */
+    .section {
+      padding: 72px 0;
+    }
+
+    .section-head {
+      max-width: 620px;
+      margin-bottom: 36px;
+    }
+
+    .section h2 {
+      margin: 0;
+      font-size: 26px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+    }
+
+    .section-desc {
+      margin: 10px 0 0;
+      font-size: 15px;
+      color: var(--ink-secondary);
+    }
+
+    /* 功能矩阵：实色卡片 + 暖黑顶高光，无嵌套框 */
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      padding: 22px;
+      box-shadow: inset 0 1px 0 var(--rim), var(--shadow-card);
+    }
+
+    .card h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .card p {
+      margin: 8px 0 0;
+      font-size: 14px;
+      color: var(--ink-secondary);
+      line-height: 1.6;
+    }
+
+    /* 交互式模块预览（顶部对齐不跳动，≤ 160ms） */
+    .showcase-tabs {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      background: var(--surface-subtle);
+      border-radius: 10px;
+      margin-bottom: 20px;
+    }
+
+    .tab-btn {
+      height: 32px;
+      padding: 0 14px;
+      border: none;
+      background: transparent;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      transition: background-color var(--dur-exit) var(--ease-out), color var(--dur-exit) var(--ease-out);
+    }
+
+    .tab-btn:hover {
+      color: var(--ink);
+    }
+
+    .tab-btn[aria-selected="true"] {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+
+    .showcase-body {
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      gap: 24px;
+      align-items: start;
+    }
+
+    .showcase-frame {
+      padding: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: inset 0 1px 0 var(--rim), var(--shadow-card);
+      border-radius: var(--r-outer);
+    }
+
+    .showcase-frame img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: var(--r-inner);
+    }
+
+    .showcase-aside {
+      padding-top: 6px;
+    }
+
+    .showcase-aside h3 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+    }
+
+    .showcase-aside p {
+      margin: 10px 0 0;
+      font-size: 14px;
+      color: var(--ink-secondary);
+      line-height: 1.65;
+    }
+
+    .check-list {
+      margin: 18px 0 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 10px;
+    }
+
+    .check-list li {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 14px;
+      color: var(--ink);
+    }
+
+    .check-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--good);
+      flex: none;
+      transform: translateY(-1px);
+    }
+
+    /* 安全与隐私原则表 */
+    .principles {
+      border-top: 1px solid var(--border);
+    }
+
+    .principle-row {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      gap: 24px;
+      padding: 20px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .principle-title {
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .principle-desc {
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+
+    /* 底部下载卡片 */
+    .cta-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: inset 0 1px 0 var(--rim), var(--shadow-card);
+      border-radius: var(--r-outer);
+      padding: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .cta-box h2 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 600;
+    }
+
+    .cta-box p {
+      margin: 8px 0 0;
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+
+    footer {
+      padding: 36px 0 56px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .footer-links {
+      display: flex;
+      gap: 20px;
+    }
+
+    .footer-links a:hover {
+      color: var(--ink);
+    }
+
+    @media (max-width: 860px) {
+      .nav-links { display: none; }
+      .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+      .feature-grid { grid-template-columns: 1fr; }
+      .showcase-body { grid-template-columns: 1fr; }
+      .principle-row { grid-template-columns: 1fr; gap: 6px; }
+      .cta-box { flex-direction: column; align-items: flex-start; padding: 28px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
 </head>
 <body>
-
-<div class="ambient" aria-hidden="true">
-  <div class="blob b1"></div>
-  <div class="blob b2"></div>
-  <div class="blob b3"></div>
-</div>
-<div class="grid-bg" aria-hidden="true"></div>
-<div class="grain" aria-hidden="true"></div>
-<div class="progress" id="prog" aria-hidden="true"></div>
-
-<header id="hd">
-  <a class="brand" href="#top"><img src="icon.png" alt="Mac 一键优化"><span data-i="name">Mac 一键优化</span></a>
-  <nav class="navlinks">
-    <a href="#problem" data-i="nav_why">为什么</a>
-    <a href="#core" data-i="nav_core">核心功能</a>
-    <a href="#features" data-i="nav_fn">全部功能</a>
-    <a href="#safe" data-i="nav_safe">安全性</a>
-  </nav>
-  <div class="right">
-    <div class="lang"><button data-l="zh">中文</button><button data-l="en">EN</button></div>
-    <a class="btn btn-primary btn-sm" href="https://github.com/yostyang/mac-optimizer/releases/latest" data-i="nav_dl">下载</a>
-  </div>
-</header>
-
-<main id="top">
-
-  <!-- ============ HERO ============ -->
-  <section class="hero">
-    <div class="hero-inner">
-      <a href="#monitor" class="badge rise" style="--d:.05s"><span class="led"></span><span><b data-i="badge_b">开源 · 免费</b> · <span data-i="badge_a">v2.34.0</span> <span data-i="whats_new">更新亮点 ↓</span></span></a>
-      <h1>
-        <span class="line rise" style="--d:.12s" data-i="h1a">不用重启，也能让</span>
-        <span class="line rise" style="--d:.2s"><span data-i="h1b">卡顿的 Mac 重新</span> <span class="rot" id="rot"><span>跟手</span></span></span>
-      </h1>
-      <p class="sub rise" style="--d:.3s" data-i="sub">外接大屏、多开 AI 工具和浏览器时，Mac 突然卡顿却查不出原因？一键体检，找出元凶，当场解决。</p>
-      <div class="hero-cta rise" style="--d:.38s">
-        <a class="btn btn-primary" href="https://github.com/yostyang/mac-optimizer/releases/latest" data-i="cta1">
-          免费下载
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
-        </a>
-        <a class="btn btn-ghost" href="#demo" data-i="cta2">观看 45 秒演示</a>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#">
+        <img src="icon.png" alt="Mac 一键优化" width="26" height="26" />
+        <span>Mac 一键优化</span>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#features">核心能力</a>
+        <a href="#showcase">界面预览</a>
+        <a href="#safety">克制与安全</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="themeToggle" class="btn btn-icon" type="button" aria-label="切换浅色或深色外观" title="切换外观">
+          <svg id="themeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+        </button>
+        <a class="btn btn-primary" href="https://github.com/yostyang/mac-optimizer/releases/latest">下载安装包</a>
       </div>
-      <div class="hero-meta rise" style="--d:.46s" data-i="meta">macOS 13 及以上 <i>·</i> Apple 芯片与 Intel 通用 <i>·</i> v2.34.0 <i>·</i> 开源免费</div>
     </div>
+  </header>
 
-    <!-- app window mockup -->
-    <div class="hero-visual rise" style="--d:.5s">
-      <div class="hv-glow"></div>
-      <div class="float">
-        <div class="tilt" id="tilt">
-          <div class="chip">
-            <span class="bars"><i></i><i></i><i></i><i></i><i></i></span>
-            <span>CPU <b>3.2%</b></span>
-            <span style="opacity:.35">|</span>
-            <span>46%</span>
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <div class="hero-head">
+          <h1>让 Mac 保持轻快，不靠重启</h1>
+          <p class="hero-lead">
+            专为重度多任务、AI IDE 与外接 4K 屏打造的原生 macOS 工具。集合一键卡顿诊断、实时监控、安全清理、充电上限、硬件亮度与窗口分区，纯本地运行。
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-lg" href="https://github.com/yostyang/mac-optimizer/releases/latest">下载 macOS 通用版</a>
+            <a class="btn btn-secondary btn-lg" href="https://github.com/yostyang/mac-optimizer">查看源码与更新记录</a>
           </div>
-          <div class="chip2">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>
-            <span data-i="chip2">已修复 2 项</span>
+          <p class="hero-meta tabular">macOS 13 及以上 · Apple Silicon / Intel 通用 · 7.5 MB 原生二进制 · 零遥测</p>
+        </div>
+
+        <div class="stage">
+          <img class="stage-img light-only" src="dashboard-light-2x.png" alt="Mac 一键优化浅色模式主界面" width="1180" height="780" />
+          <img class="stage-img dark-only" src="dashboard-dark-2x.png" alt="Mac 一键优化深色模式主界面" width="1180" height="780" />
+        </div>
+      </div>
+    </section>
+
+    <section class="metrics" aria-label="核心工程指标">
+      <div class="wrap">
+        <div class="metrics-grid">
+          <div>
+            <div class="metric-val tabular">7.5 MB</div>
+            <div class="metric-label">Universal 通用二进制体积</div>
           </div>
-          <div class="win">
-            <div class="win-bar"><i></i><i></i><i></i><span class="win-title" data-i="w_title">Mac 一键优化</span></div>
-            <div class="win-body">
-              <div class="ring-wrap">
-                <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
-                  <defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8377ff"/><stop offset="1" stop-color="#4aa8f8"/></linearGradient></defs>
-                  <circle class="bgc" cx="60" cy="60" r="52"/>
-                  <circle class="fgc" id="ringfg" cx="60" cy="60" r="52"/>
-                </svg>
-                <div class="ring-num"><b id="scoreNum">0</b><small data-i="w_score">健康分</small></div>
-              </div>
-              <div class="issues">
-                <div class="issue"><span class="idot"></span><em data-i="u_sp">Spotlight 索引卡住</em><span class="sw"></span></div>
-                <div class="issue"><span class="idot"></span><em data-i="u_vpn">多个 VPN 同时运行</em><span class="sw"></span></div>
-                <div class="issue"><span class="idot"></span><em data-i="u_br">同时开着 4 个浏览器</em><span class="sw off"></span></div>
-              </div>
-            </div>
-            <div class="win-foot"><span data-i="w_found">发现 3 个可以处理的问题</span><button class="mini-btn" data-i="w_fix">修复所选（2）</button></div>
+          <div>
+            <div class="metric-val tabular">0 子进程</div>
+            <div class="metric-label">核心 CPU / 内存 / 进程直读内核</div>
+          </div>
+          <div>
+            <div class="metric-val tabular">100% 本地</div>
+            <div class="metric-label">无第三方分析 SDK 与遥测上传</div>
+          </div>
+          <div>
+            <div class="metric-val tabular">82 项门禁</div>
+            <div class="metric-label">浅深双模式 WCAG AA 对比度实测</div>
           </div>
         </div>
       </div>
-    </div>
+    </section>
 
-    <div class="scroll-hint"><span data-i="scroll">往下看</span><span class="bar"></span></div>
-  </section>
-
-  <!-- ============ LIVE MONITOR ============ -->
-  <section id="monitor">
-    <div class="wrap">
-      <div class="sec-head center rv">
-        <div class="live"><i></i><span data-i="lv_tag">v2.34.0 · 实时监控</span></div>
-        <h2 data-i="lv_h2">哪个应用的内存涨得最快？</h2>
-        <p class="lead" data-i="lv_p">点击内存卡片，按应用查看最近最多 60 秒的内存净变化。每行标出实际采样时长，应用总量也计入新出现和已退出的进程。按名称或 PID 可直接定位到子进程。</p>
-        <div class="metrics" style="justify-content:center">
-          <span data-i="lv_m1">CPU 占用 · 温度 · 负载</span><span data-i="lv_m2">GPU 占用 · 温度</span><span data-i="lv_m3">内存压力 · 交换</span><span data-i="lv_m4">磁盘可用空间</span><span data-i="lv_m5">网络上下行 · 代理</span><span data-i="lv_m6">风扇转速</span><span data-i="lv_m7">电池 · 健康度 · 外设电量</span><span data-i="lv_m8">应用内存净变化</span><span data-i="lv_m9">⌘K 操作 · 全局快捷键</span>
+    <section id="features" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>把日常排障与硬件控制收进一个克制的窗口</h2>
+          <p class="section-desc">不常驻重型后台、不弹广告、不强行接管系统。需要时按 ⌥Space 或 ⌘K 唤起，用完即走。</p>
+        </div>
+        <div class="feature-grid">
+          <article class="card">
+            <h3>一键体检与卡顿定位</h3>
+            <p>自动识别 Spotlight 索引卡死、后台虚拟机残留、多浏览器高内存与 WindowServer 渲染堆积，给出明确原因与可验证的处理动作。</p>
+          </article>
+          <article class="card">
+            <h3>实时监控与 60 秒内存增长</h3>
+            <p>直读 libproc 与 Mach 内核指标，按应用聚合 CPU 与近 60 秒内存增长趋势，一眼揪出悄悄泄露内存的后台进程。</p>
+          </article>
+          <article class="card">
+            <h3>先预览、进废纸篓的安全清理</h3>
+            <p>按分类扫描缓存、日志与构建产物，勾选后才执行；所有清理一律移入系统废纸篓，随时可撤回。</p>
+          </article>
+          <article class="card">
+            <h3>电池健康与充电上限</h3>
+            <p>长期插电办公可设定充电上限（如 80%），配合外设蓝牙电量监测与低电量提醒，延缓电池老化。</p>
+          </article>
+          <article class="card">
+            <h3>外接屏 DDC 硬件亮度与分区</h3>
+            <p>原生调节外接显示器硬件亮度与护眼色温；内置屏幕分区模板与快捷键，多屏窗口一步归位。</p>
+          </article>
+          <article class="card">
+            <h3>全键盘操作与命令面板</h3>
+            <p>支持 ⌥Space 全局命令面板与 ⌘K 上下文动作，搜索页面、快捷开关或进程回车直达。</p>
+          </article>
         </div>
       </div>
-      <figure class="glass rv" style="margin:40px 0 0;--d:.1s">
-        <img src="dashboard-dark-2x.png?v=2.34.0" width="1180" height="780" alt="" aria-labelledby="monitor-caption" loading="lazy">
-        <figcaption id="monitor-caption" class="promo-note" style="margin-top:14px;text-align:center;white-space:normal" data-i="lv_caption">实时监控的「内存变化」列同时显示净变化和实际采样时长。</figcaption>
-      </figure>
-      <div class="cards3">
-        <div class="pcard rv">
-          <h3 data-i="rank_a_t">从内存压力定位</h3>
-          <p data-i="rank_a_p">内存压力偏高时，点击顶部提示即可展开对应应用，查看它的进程。</p>
+    </section>
+
+    <section id="showcase" class="section" style="padding-top: 0;">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>真实界面，不做概念效果图</h2>
+          <p class="section-desc">以下截图全部来自自动化验收实机渲染，所见即所得。</p>
         </div>
-        <div class="pcard rv">
-          <h3 data-i="rank_b_t">找到折叠的子进程</h3>
-          <p data-i="rank_b_p">输入名称或 PID 就能显示匹配项。用方向键选择可见行，按 Esc 逐级返回。</p>
+
+        <div class="showcase-tabs" role="tablist" aria-label="模块界面切换">
+          <button class="tab-btn" role="tab" aria-selected="true" data-tab="monitor">实时监控</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="panel">菜单栏面板</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="display">外接显示器</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="charge">充电上限</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="network">网络诊断</button>
         </div>
-        <div class="pcard rv">
-          <h3 data-i="rank_c_t">从资源排行查看明细</h3>
-          <p data-i="rank_c_p">资源排行与实时监控共用采样。选中应用后点「查看进程明细」，可直接跳到对应应用。</p>
-        </div>
-      </div>
-      <div style="text-align:center;margin-top:25px">
-        <a class="btn btn-ghost btn-sm" href="https://github.com/yostyang/mac-optimizer/releases/tag/v2.34.0" data-i="lv_notes">查看 2.34.0 更新 ↗</a>
-      </div>
-    </div>
-  </section>
 
-  <section id="zones" aria-labelledby="zones-title">
-    <div class="wrap">
-      <div class="duo" style="margin-top:0">
-        <div class="rv">
-          <div class="eyebrow"><span class="dotp"></span><span data-i="zones_tag">v2.33.1 · 桌面分区</span></div>
-          <h2 id="zones-title" data-i="zones_title">窗口叠在一起，<br><span class="grad-text">一眼看清谁在前面</span></h2>
-          <p class="lead" data-i="zones_copy">将指针移到分区左缘，紫色底和白色竖线会标出当前窗口。点击其他图标，标记跟着窗口切换，图标顺序保持不变。</p>
-          <a class="btn btn-ghost btn-sm" style="margin-top:22px" href="https://github.com/yostyang/mac-optimizer/releases/tag/v2.33.1" data-i="zones_notes">查看 2.33.1 更新 ↗</a>
-        </div>
-        <figure class="glass rv" style="margin:0">
-          <img src="media/zone-tabs-2.33.1.png" width="1248" height="492" loading="lazy" alt="" aria-labelledby="zones-caption">
-          <figcaption id="zones-caption" class="promo-note" style="margin-top:16px;text-align:center;white-space:normal" data-i="zones_caption">浅色与深色模式下，依次切换到 Chrome、Edge 和 Safari。</figcaption>
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ PRODUCT FILM ============ -->
-  <section class="promo" id="demo" aria-labelledby="promo-title">
-    <div class="wrap">
-      <div class="promo-head">
-        <div><div class="eyebrow"><span class="dotp"></span><span data-i="film_eyebrow">产品演示</span></div><h2 id="promo-title" data-i="film_title">45 秒，看它怎么帮你</h2></div>
-        <span class="promo-note" data-i="film_note">中文演示 · 1080p</span>
-      </div>
-      <div class="film">
-        <video id="promo-video" controls muted playsinline preload="none" width="1920" height="1080" poster="media/mac-optimizer-promo-poster.jpg" aria-label="Mac 一键优化宣传片（45 秒，中文）" data-i-aria="film_label" aria-describedby="promo-caption">
-          <source src="https://github.com/yostyang/mac-optimizer/releases/download/v2.13.1/mac-optimizer-promo-45s.mp4" type="video/mp4">
-          <a href="https://github.com/yostyang/mac-optimizer/releases/download/v2.13.1/mac-optimizer-promo-45s.mp4" data-i="film_fallback">单独打开视频</a>
-        </video>
-        <button type="button" class="film-start" id="promo-start" aria-label="播放 45 秒宣传片" data-i-aria="film_play" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 4 12 8-12 8z"/></svg></button>
-      </div>
-      <div class="film-foot">
-        <p id="promo-caption" data-i="film_caption">从实时监控到充电保护、桌面分区和清理恢复，一次看完。点击播放，默认静音，可随时开启声音。</p>
-        <a href="https://github.com/yostyang/mac-optimizer/releases/download/v2.13.1/mac-optimizer-promo-45s.mp4" data-i="film_fallback">单独打开视频</a>
-      </div>
-      <p id="promo-error" class="film-error" role="status" hidden data-i="film_error">视频暂时无法播放，请稍后重试，或点击“单独打开视频”。</p>
-    </div>
-  </section>
-
-  <!-- ============ MARQUEE ============ -->
-  <div class="marquee" aria-hidden="true">
-    <div class="mq-track" id="mq">
-      <div class="mq-item"><b data-i="m1">Spotlight 索引卡住</b></div>
-      <div class="mq-item"><b data-i="m2">两个 VPN 抢网络</b></div>
-      <div class="mq-item"><b data-i="m3">同时开着 4 个浏览器</b></div>
-      <div class="mq-item"><b data-i="m4">AI 应用后台跑虚拟机</b></div>
-      <div class="mq-item"><b data-i="m5">5K 外接屏渲染过载</b></div>
-      <div class="mq-item"><b data-i="m6">内存压力长期偏高</b></div>
-      <div class="mq-item"><b data-i="m7">DNS 被运营商劫持</b></div>
-      <div class="mq-item"><b data-i="m8">电池健康度悄悄下降</b></div>
-    </div>
-  </div>
-
-  <!-- ============ PROBLEM ============ -->
-
-  <!-- ============ MENU BAR ============ -->
-  <section id="menubar">
-    <div class="wrap">
-      <div class="duo">
-        <div class="rv">
-          <div class="eyebrow"><span class="dotp"></span><span data-i="mb_eb">菜单栏</span></div>
-          <h2 data-i="mb_h2">常驻状态栏，<br>常用操作就在手边</h2>
-          <p class="lead" data-i="mb_p">2.11 可把 Wi-Fi 信号、音量和电池合成一个图标，显示项、大小、排列和电池着色可设置。面板支持调音量、静音和查看 Wi-Fi；显示网络名称时才申请定位权限。</p>
-          <div class="mb"><div class="mb-bar"><span class="on" data-i="mb_cpu">CPU 23%</span><span data-i="mb_score">♡ 健康分 100</span><span class="batt"><b></b>76</span></div></div>
-          <div class="fx">
-            <div><b><i>1</i><span data-i="fx1t">截图</span></b><span data-i="fx1d">直接打开系统的「截屏」工具，截图、录屏都行。</span></div>
-            <div><b><i>2</i><span data-i="fx2t">麦克风</span></b><span data-i="fx2d">一键静音或恢复系统麦克风，开会时一眼看清是否已关。</span></div>
-            <div><b><i>3</i><span data-i="fx3t">常亮</span></b><span data-i="fx3d">阻止 Mac 自动睡眠和熄屏，跑长任务、做演示时用，再点一下恢复。</span></div>
-            <div><b><i>4</i><span data-i="fx4t">擦屏</span></b><span data-i="fx4d">所有屏幕变黑 60 秒，放心擦屏幕，不会误点到东西。</span></div>
+        <div class="showcase-body">
+          <div class="showcase-frame">
+            <img id="showcaseImg" src="dashboard-light-2x.png" alt="实时监控界面" />
           </div>
-        </div>
-        <div class="glass rv" style="--d:.1s">
-          <div class="panel-shot"><img src="panel-dark-2x.png" width="400" height="803" alt="菜单栏面板真实截图" loading="lazy"></div>
-          <div class="actions-shot"><img src="panel-actions-2x.png" width="400" height="182" alt="面板里的快捷操作列表" loading="lazy"></div>
-          <div class="actions-cap" data-i="mb_cap">↑ 六个快捷操作改成列表项，带开关状态和快捷键提示</div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section id="problem">
-    <div class="wrap">
-      <div class="sec-head rv">
-        <div class="eyebrow"><span class="dotp"></span><span data-i="pb_eb">问题</span></div>
-        <h2 data-i="pb_h2">卡顿，往往不是哪个 App 的错</h2>
-        <p class="lead" data-i="pb_p">如果你和我一样，平时用 MacBook Pro 外接显示器，同时开着一堆 AI 工具、软件和浏览器窗口——那你大概也遇到过：电脑突然变卡，鼠标和键盘都不跟手了。</p>
-      </div>
-      <div class="cards3">
-        <div class="pcard rv" style="--d:.05s">
-          <span class="num"><em>01</em> / <span data-i="pb_c1n">症状</span></span>
-          <h3 data-i="pb_c1t">鼠标突然不跟手</h3>
-          <p data-i="pb_c1d">窗口拖动开始掉帧，键盘输入有延迟，但风扇不转、机身不烫，看起来一点也不像"过热降频"。</p>
-        </div>
-        <div class="pcard rv" style="--d:.13s">
-          <span class="num"><em>02</em> / <span data-i="pb_c2n">假象</span></span>
-          <h3 data-i="pb_c2t">活动监视器一片平静</h3>
-          <p data-i="pb_c2d">没有哪个软件特别占 CPU 或内存，也没有程序卡死。按理说，这台 Mac 应该运行得好好的。</p>
-        </div>
-        <div class="pcard rv" style="--d:.21s">
-          <span class="num"><em>03</em> / <span data-i="pb_c3n">代价</span></span>
-          <h3 data-i="pb_c3t">重启解决一切，也毁掉一切</h3>
-          <p data-i="pb_c3d">开着的窗口、跑着的任务、手头的工作状态，全都得重来。这是最省事的办法，也是最贵的。</p>
-        </div>
-      </div>
-      <p class="quote rv" style="--d:.1s" data-i="pb_q">所以我想：有没有办法不重启，也能把问题解决掉？<span data-i="pb_q2">于是 vibe 出了这个小工具。</span></p>
-    </div>
-  </section>
-
-  <!-- ============ VS ============ -->
-  <section class="vs-band">
-    <div class="wrap">
-      <div class="vs">
-        <div class="vs-card old rv">
-          <span class="vs-tag" data-i="vs_ot">重启</span>
-          <h3 data-i="vs_oh">能修好，但代价是全部重来</h3>
-          <ul>
-            <li><i>×</i><span data-i="vs_o1">关掉所有窗口和标签页</span></li>
-            <li><i>×</i><span data-i="vs_o2">丢掉还没保存的工作状态</span></li>
-            <li><i>×</i><span data-i="vs_o3">等系统重启，再一个个打开回来</span></li>
-            <li><i>×</i><span data-i="vs_o4">过几天，同样的问题又回来了</span></li>
-          </ul>
-        </div>
-        <div class="vs-card new rv" style="--d:.1s">
-          <span class="vs-tag" data-i="vs_nt">一键体检</span>
-          <h3 data-i="vs_nh">当场修好，工作状态一点不动</h3>
-          <ul>
-            <li><i>✓</i><span data-i="vs_n1">窗口、标签页、任务全都留着</span></li>
-            <li><i>✓</i><span data-i="vs_n2">几秒钟扫完，直接给出健康分</span></li>
-            <li><i>✓</i><span data-i="vs_n3">只修你勾选的那几项，其余不动</span></li>
-            <li><i>✓</i><span data-i="vs_n4">告诉你问题为什么反复出现</span></li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ CORE ============ -->
-  <section id="core">
-    <div class="wrap">
-      <div class="core">
-        <div class="rv">
-          <div class="eyebrow"><span class="dotp"></span><span data-i="co_eb">核心功能</span></div>
-          <h2 data-i="co_h2">一键体检，<br>几秒钟找出真凶</h2>
-          <p class="lead" data-i="co_p">不是又一个"清理垃圾"的工具。它检查的正是活动监视器看不到的东西：卡住的 Spotlight 索引、互相抢网络的 VPN、开太多的浏览器、后台偷偷跑虚拟机的 AI 应用。</p>
-          <div class="steps">
-            <div class="step"><span class="n">1</span><div><b data-i="co_s1t">体检</b><p data-i="co_s1d">点一下，扫描系统状态，给出 0–100 的健康分。</p></div></div>
-            <div class="step"><span class="n">2</span><div><b data-i="co_s2t">挑选</b><p data-i="co_s2d">列出每一个可以处理的问题，以及它占用了多少。修哪个，你说了算。</p></div></div>
-            <div class="step"><span class="n">3</span><div><b data-i="co_s3t">修复</b><p data-i="co_s3d">一键执行，当场见效——不用关窗口，也不用重启。</p></div></div>
-          </div>
-        </div>
-        <div class="panel rv" style="--d:.1s">
-          <div class="shine-line"></div>
-          <div class="inner">
-            <div class="p-head">
-              <div class="p-score">62</div>
-              <div class="t"><span data-i="w_burden">有点负担</span><small data-i="w_found2">发现 3 个可以处理的问题</small></div>
-            </div>
-            <div class="p-body">
-              <div class="p-row"><span class="idot"></span><em><span data-i="u_sp">Spotlight 索引卡住</span><small data-i="r1">重建索引约需 40 秒</small></em><span class="tag" data-i="r1t">可修复</span></div>
-              <div class="p-row"><span class="idot"></span><em><span data-i="u_vpn">多个 VPN 同时运行</span><small data-i="r2">2 个 VPN 正在抢占网络</small></em><span class="tag" data-i="r1t">可修复</span></div>
-              <div class="p-row"><span class="idot"></span><em><span data-i="u_br">同时开着 4 个浏览器</span><small data-i="r3">建议只保留常用的一两个</small></em><span class="tag g" data-i="r3t">建议</span></div>
-            </div>
-            <div class="p-foot"><button class="mini-btn" data-i="w_fix">修复所选（2）</button></div>
+          <div class="showcase-aside">
+            <h3 id="showcaseTitle">实时监控</h3>
+            <p id="showcaseDesc">顶部先给结论与核心读数，下方按应用或进程双视图排行。点击 CPU 或内存卡片即可联动排序，不再在一堆数字里盲找。</p>
+            <ul id="showcaseList" class="check-list">
+              <li><span class="check-dot"></span><span>等宽数字防跳动，采样按窗口可见性自动降频</span></li>
+              <li><span class="check-dot"></span><span>支持正常退出进程并核验结果，不粗暴强杀</span></li>
+              <li><span class="check-dot"></span><span>窗口最小尺寸 1080×720 下摘要不折叠不溢出</span></li>
+            </ul>
           </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- ============ BENTO ============ -->
-  <section id="features">
-    <div class="wrap">
-      <div class="sec-head center rv">
-        <div class="eyebrow"><span class="dotp"></span><span data-i="bt_eb">全部功能</span></div>
-        <h2 data-i="bt_h2">该有的都有，<br><span class="grad-text">不该有的一个没有</span></h2>
-        <p class="lead" data-i="bt_p">从查找高占用应用到管理电池、显示器和网络，日常操作都能在这里完成。</p>
-        <a class="btn btn-ghost btn-sm" style="margin-top:18px" href="https://github.com/yostyang/mac-optimizer/releases" data-i="ft_rel">版本记录</a>
+    <section id="safety" class="section" style="padding-top: 0;">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>工程底线</h2>
+          <p class="section-desc">工具软件的价值在于长期可信赖，而不是制造焦虑。</p>
+        </div>
+        <div class="principles">
+          <div class="principle-row">
+            <div class="principle-title">纯原生、零第三方依赖</div>
+            <div class="principle-desc">完全基于 Swift、SwiftUI、AppKit、IOKit 与 CryptoKit 编写，不打包 Electron 运行时，也不引入任何第三方统计 SDK。</div>
+          </div>
+          <div class="principle-row">
+            <div class="principle-title">可撤回、可核验</div>
+            <div class="principle-desc">清理一律进入系统废纸篓；退出应用、切换 DNS 或清理完成后均进行状态回查，所有改动记入「改动与提醒」便于随时恢复。</div>
+          </div>
+          <div class="principle-row">
+            <div class="principle-title">严格并发与视觉门禁</div>
+            <div class="principle-desc">发布前经过 Swift 6 严格并发零警告编译、字号与状态规范扫描，以及 82 项浅深双模式实机对比度自动验收。</div>
+          </div>
+        </div>
       </div>
-      <div class="bento">
-        <div class="card rv" style="--d:.02s">
-          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3.5l2.5 7 4-15 2.5 8h4.5"/></svg></div>
-          <h3 data-i="f1t">实时概览</h3>
-          <p data-i="f1d">CPU 负载、可用内存、连续运行天数自动刷新；面板打开时提高采样频率，关闭后降低频率。</p>
-          <div class="mini"><span>5 s</span><span>CPU</span><span>RAM</span><span>Uptime</span></div>
-        </div>
-        <div class="card rv" style="--d:.06s">
-          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg></div>
-          <h3 data-i="f2t">后台资源大户</h3>
-          <p data-i="f2d">两个 VPN 同时运行会互相抢网络，Claude 等 AI 应用会在后台跑虚拟机。它把这些都找出来，占了多少写得清清楚楚，退不退由你决定。</p>
-          <div class="mini"><span>VPN</span><span>VM</span><span>AI</span></div>
-        </div>
-        <div class="card rv" style="--d:.1s">
-          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg></div>
-          <h3 data-i="f3t">外接屏减负</h3>
-          <p data-i="f3d">5K 带鱼屏加上 Liquid Glass 效果，渲染压力不小。它按你的系统版本，直接打开对应设置页。</p>
-          <div class="mini"><span>Liquid Glass</span><span>5K</span></div>
-        </div>
-        <div class="card rv" style="--d:.02s">
-          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="17" rx="3"/><path d="M2.5 8.5h19"/><path d="M6 6h.01M9 6h.01"/></svg></div>
-          <h3 data-i="f4t">菜单栏仪表盘</h3>
-          <p data-i="f4d">CPU/GPU、内存、磁盘、网速、电池与外设电量集中显示。面板随内容和屏幕高度调整，常亮、充电上限、接显示器模式随手开关。</p>
-          <div class="mini"><span>CPU</span><span>GPU</span><span>°C</span><span>FAN</span></div>
-        </div>
-        <div class="card rv" style="--d:.06s">
-          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="17" height="10" rx="3"/><path d="M21.5 10.5v3"/><path d="M5.5 10.5v3"/></svg></div>
-          <h3 data-i="f5t">电池管理</h3>
-          <p data-i="f5d">查看健康度、循环次数、当前最大容量、设计容量、温度来源与充放电功率。2.8 起提供 30 分钟 / 2 小时功率趋势；过期或暂时缺失的读数会明确标注，不保留旧值。</p>
-          <div class="mini"><span>24 h</span><span>7 d</span><span>30 d</span></div>
-        </div>
-        <div class="card rv" style="--d:.1s">
-          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5L5 13h6l-1 8.5 8-11.5h-6l1-8z"/></svg></div>
-          <h3 data-i="f6t">充电上限</h3>
-          <p data-i="f6d">把电量停在 50–100% 之间，配合 0–10% 的航行范围；可临时充到 100%。识别 Plugable TBT4-UD5 后会保留扩展坞供电，达到上限也不会因屏幕暂时消失再次切断适配器。</p>
-          <div class="mini"><span>50–100%</span><span>0–10%</span></div>
-        </div>
-        <div class="card rv" style="--d:.02s">
-          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h8M18 7h2M4 17h3M13 17h7"/><circle cx="15" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg></div>
-          <h3 data-i="f7t">显示器控制</h3>
-          <p data-i="f7d">支持 DDC/CI 时直接调硬件亮度、对比度、色彩预设、显示模式和输入源；四种场景可一键切换分辨率与 HiDPI。写入成功但回读未生效时会说明兼容性并允许重试。</p>
-          <div class="mini"><span>DDC/CI</span><span>HiDPI</span></div>
-        </div>
-        <div class="card rv" style="--d:.06s">
-          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5a15 15 0 0119 0"/><path d="M6 12a10 10 0 0112 0"/><path d="M9.5 15.5a5 5 0 015 0"/><circle cx="12" cy="19" r="1"/></svg></div>
-          <h3 data-i="f8t">网络诊断</h3>
-          <p data-i="f8d">检查延迟、丢包和 DNS；VPN/TUN 下结合 TCP 连通性解释结果。另有手动下载/上传测速、总流量历史与应用连接数。</p>
-          <div class="mini"><span>DNS</span><span>223.5.5.5</span></div>
-        </div>
-        <div class="card rv" style="--d:.1s">
-          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6.5l10 11-5 4V2.5l5 4-10 11"/></svg></div>
-          <h3 data-i="f9t">蓝牙电量</h3>
-          <p data-i="f9d">集中查看系统与 BLE 外设电量。Keychron 需主动授权输入监控后才读取 HID。这台 K3 Pro（K3P-H3，CKBT51 1.3.2）的 HID 报告是死值，同一读数 24 小时不变会显示「未取得」，并提示按 Fn+B 查看；没有改成实时百分比。</p>
-          <div class="mini"><span>AirPods</span><span>BLE</span></div>
-        </div>
-<div class="card rv"><div class="ic">✦</div><h3 data-i="f10t">接显示器模式</h3><p data-i="f10d">插电且连接外接显示器时阻止闲置睡眠，屏幕仍可熄灭；支持手动睡眠，退出 App 自动释放。</p></div>
-<div class="card rv"><div class="ic">✦</div><h3 data-i="f11t">清理预览</h3><p data-i="f11d">扫描缓存、日志、安装包、构建产物与下载目录大文件。清单勾选并确认后移到废纸篓，支持白名单和操作记录；仍在废纸篓的记录可一键恢复，同名不覆盖。</p></div>
-<div class="card rv"><div class="ic">✦</div><h3 data-i="f12t">保存失败可见</h3><p data-i="f12d">清理记录、流量历史、卸载记录或充电设置保存失败时，会显示原因和重试入口；充电设置写盘失败会停止本次上限，避免假报成功。</p></div>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- ============ GALLERY STACK ============ -->
-  <section id="gallery">
-    <div class="wrap">
-      <div class="sec-head center rv">
-        <div class="eyebrow"><span class="dotp"></span><span data-i="st_eb">真实界面</span></div>
-        <h2 data-i="st_h2">长这样，不画饼</h2>
-        <p class="lead" data-i="st_p">下面是应用里真实的界面，不是设计稿。</p>
-      </div>
-      <div class="stack" id="stack">
-        <article class="scard">
-          <div class="st">
-            <div class="k"><i></i><span data-i="s1k">电池 · 充电</span></div>
-            <h3 data-i="s1t">充电上限，养护电池</h3>
-            <p data-i="s1d">装一次后台充电助手，设置 50–100% 的上限和 0–10% 的航行范围，也可临时充到 100%。2.9.2 会在升级后核对实际运行的助手，旧进程仍在时自动切换，原设置继续保留。</p>
+    <section class="section" style="padding-top: 0;">
+      <div class="wrap">
+        <div class="cta-box">
+          <div>
+            <h2>现在开始让 Mac 轻快运行</h2>
+            <p class="tabular">下载通用 DMG 拖入「应用程序」即可使用，无需注册账号。</p>
           </div>
-          <div class="shot"><img src="charge.png" alt="充电控制界面" loading="lazy"></div>
-        </article>
-        <article class="scard">
-          <div class="st">
-            <div class="k"><i></i><span data-i="s2k">显示器</span></div>
-            <h3 data-i="s2t">亮度、色温、分辨率，一处搞定</h3>
-            <p data-i="s2d">外接显示器支持 DDC/CI 时，直接调硬件亮度、对比度、色彩预设、显示模式和输入源。四种场景可按时间自动切换；写入成功但回读未生效时会显示兼容性提示，软件调光默认关闭。</p>
-          </div>
-          <div class="shot"><img src="display.png" alt="显示器控制界面" loading="lazy"></div>
-        </article>
-        <article class="scard">
-          <div class="st">
-            <div class="k"><i></i><span data-i="s3k">网络</span></div>
-            <h3 data-i="s3t">网络诊断与 DNS 一键修复</h3>
-            <p data-i="s3d">检查延迟、丢包和 DNS，VPN/TUN 下提示 ICMP 结果仅供参考。DNS 修改会备份原设置；代理运行时建议先断开 VPN，再决定是否修复。</p>
-          </div>
-          <div class="shot"><img src="network.png" alt="网络诊断界面" loading="lazy"></div>
-        </article>
-        <article class="scard">
-          <div class="st">
-            <div class="k"><i></i><span data-i="s4k">外设</span></div>
-            <h3 data-i="s4t">蓝牙设备电量</h3>
-            <p data-i="s4d">鼠标、键盘、耳机、遥控器的电量集中显示，读不到的设备会写明原因。每 5 分钟刷新一次，不持续扫描。</p>
-          </div>
-          <div class="shot"><img src="bt.png" alt="蓝牙设备电量界面" loading="lazy"></div>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ LIGHT / DARK ============ -->
-  <section id="modes">
-    <div class="wrap">
-      <div class="sec-head center rv">
-        <div class="eyebrow"><span class="dotp"></span><span data-i="md_eb">外观</span></div>
-        <h2 data-i="md_h2">日间与夜间，都好看</h2>
-        <p class="lead" data-i="md_p">跟随系统的浅色和深色模式自动切换，每个页面都分别为两种模式调过对比度。拖动中间的滑块对比同一个页面。</p>
-      </div>
-      <div class="cmp glass rv" style="--d:.1s">
-        <div class="cmp-frame" id="cmp">
-          <img src="dashboard-light-2x.png?v=2.34.0" width="1180" height="780" alt="浅色模式" loading="lazy">
-          <img class="top" src="dashboard-dark-2x.png?v=2.34.0" width="1180" height="780" alt="深色模式" loading="lazy">
-          <span class="cmp-line"></span>
-          <input class="cmp-range" type="range" min="0" max="100" value="50" aria-label="对比浅色和深色模式">
-        </div>
-        <div class="cmp-tags"><span data-i="md_l">☀︎ 日间模式</span><span data-i="md_d">夜间模式 ☾</span></div>
-        <div class="cmp-stack">
-          <figure><img src="dashboard-light-2x.png?v=2.34.0" width="1180" height="780" alt="浅色模式" loading="lazy"><figcaption data-i="md_l2">日间模式</figcaption></figure>
-          <figure><img src="dashboard-dark-2x.png?v=2.34.0" width="1180" height="780" alt="深色模式" loading="lazy"><figcaption data-i="md_d2">夜间模式</figcaption></figure>
-        </div>
-      </div>
-    </div>
-  </section>
-
-
-  <!-- ============ SAFETY ============ -->
-  <section id="safe">
-    <div class="wrap">
-      <div class="safety">
-        <div class="rv">
-          <div class="eyebrow"><span class="dotp"></span><span data-i="sf_eb">安全性</span></div>
-          <h2 data-i="sf_h2">放心交给它</h2>
-          <p class="lead" data-i="sf_p">处理应用前由你选择，清理前给出清单并确认；充电与 DNS 操作通过授权助手执行。</p>
-        </div>
-        <div class="slist">
-          <div class="sitem rv" style="--d:.02s">
-            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 7-6 2-2 6-6-15z"/></svg></div>
-            <b data-i="sf1t">不会自动动手</b><p data-i="sf1d">异常提醒默认关闭；清理先列出清单，移到废纸篓前仍需确认。</p>
-          </div>
-          <div class="sitem rv" style="--d:.07s">
-            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 012-2h4l2 2.5h6a2 2 0 012 2V18a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg></div>
-            <b data-i="sf2t">清理先预览</b><p data-i="sf2d">选中并确认后移到废纸篓，保留操作记录；仍在废纸篓的项目可一键恢复，同名文件不会被覆盖。</p>
-          </div>
-          <div class="sitem rv" style="--d:.12s">
-            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="4"/><path d="M11 11l9 9M17.5 17.5l2-2M15 15l2-2"/></svg></div>
-            <b data-i="sf3t">按需授权助手</b><p data-i="sf3d">基础监控无需安装助手；充电控制和 DNS 修改需先允许后台助手。</p>
-          </div>
-          <div class="sitem rv" style="--d:.17s">
-            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 8l-5 4 5 4M15 8l5 4-5 4"/></svg></div>
-            <b data-i="sf4t">完全开源</b><p data-i="sf4d">所有代码都在 GitHub 上，随时可以查看。</p>
+          <div class="nav-actions">
+            <a class="btn btn-primary btn-lg" href="https://github.com/yostyang/mac-optimizer/releases/latest">下载最新版 DMG</a>
+            <a class="btn btn-secondary btn-lg" href="https://github.com/yostyang/mac-optimizer/releases">全部版本</a>
           </div>
         </div>
       </div>
-    </div>
-  </section>
-
-  <!-- ============ INSTALL ============ -->
-  <section id="install">
-    <div class="wrap">
-      <div class="install">
-        <div class="rv">
-          <div class="eyebrow"><span class="dotp"></span><span data-i="in_eb">安装</span></div>
-          <h2 data-i="in_h2">三十秒装好</h2>
-          <p class="lead" data-i="in_p">把 App 拖进「应用程序」即可使用基础功能；充电控制和 DNS 修改需按提示授权后台助手。</p>
-        </div>
-        <div class="rv" style="--d:.08s">
-          <ol class="steps3">
-            <li><span data-i="in1">到下载页下载最新的 Mac-Optimizer-x.x.dmg。</span></li>
-            <li><span data-i="in2">打开 DMG，把「Mac一键优化」拖进「应用程序」。</span></li>
-            <li>
-              <span data-i="in3">应用没有经过苹果公证。第一次打开如果提示"无法验证开发者"，到 系统设置 › 隐私与安全性，在底部点「仍要打开」。也可以在终端运行：</span>
-              <div class="codebox">
-                <div class="cb-bar"><i></i><i></i><i></i><span>Terminal</span></div>
-                <pre id="cmd">xattr -dr com.apple.quarantine <span class="s">"/Applications/Mac一键优化.app"</span></pre>
-                <button class="copy" id="copybtn" data-i="copy">复制</button>
-              </div>
-            </li>
-          </ol>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ FINAL ============ -->
-  <section class="final">
-    <div class="wrap">
-      <img class="appicon rv" src="icon.png" alt="Mac 一键优化">
-      <h2 class="rv" style="--d:.05s" data-i="fi_h2">下次卡顿，<br>先别急着重启</h2>
-      <p class="lead rv" style="--d:.1s" data-i="fi_p">免费、开源。下载完就能用，不用注册，不用登录。</p>
-      <div class="hero-cta rv" style="--d:.15s">
-        <a class="btn btn-primary" href="https://github.com/yostyang/mac-optimizer/releases/latest" data-i="cta1">
-          免费下载
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
-        </a>
-        <a class="btn btn-ghost" href="https://github.com/yostyang/mac-optimizer" data-i="fi_gh">在 GitHub 上看源码</a>
-      </div>
-      <div class="hero-meta rv" style="--d:.2s" data-i="meta">macOS 13 及以上 <i>·</i> Apple 芯片与 Intel 通用 <i>·</i> v2.34.0 <i>·</i> 开源免费</div>
-    </div>
-  </section>
+    </section>
+  </main>
 
   <footer>
-    <div class="wrap">
-      <div class="foot">
-        <div class="fb"><img src="icon.png" alt=""><span>© 2026 <a href="https://github.com/yostyang">@yostyang</a></span></div>
-        <nav>
-          <a href="https://github.com/yostyang/mac-optimizer">GitHub</a>
-          <a href="https://github.com/yostyang/mac-optimizer/releases" data-i="ft_rel">版本记录</a>
-        </nav>
-        <span data-i="ft_made">vibe coded with ♥</span>
+    <div class="wrap footer-inner">
+      <div>Mac 一键优化 · 纯本地原生 macOS 工具</div>
+      <div class="footer-links">
+        <a href="https://github.com/yostyang/mac-optimizer">GitHub</a>
+        <a href="https://github.com/yostyang/mac-optimizer/releases/latest">下载发布页</a>
+        <a href="https://github.com/yostyang/mac-optimizer/issues">问题反馈</a>
       </div>
     </div>
   </footer>
-</main>
 
-<script>
-(function(){
-"use strict";
-var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  <script>
+    (function () {
+      var tabs = {
+        monitor: {
+          title: '实时监控',
+          desc: '顶部先给结论与核心读数，下方按应用或进程双视图排行。点击 CPU 或内存卡片即可联动排序，不再在一堆数字里盲找。',
+          imgLight: 'dashboard-light-2x.png',
+          imgDark: 'dashboard-dark-2x.png',
+          points: [
+            '等宽数字防跳动，采样按窗口可见性自动降频',
+            '支持正常退出进程并核验结果，不粗暴强杀',
+            '窗口最小尺寸 1080×720 下摘要不折叠不溢出'
+          ]
+        },
+        panel: {
+          title: '菜单栏面板',
+          desc: '点击菜单栏图标即刻查看 CPU、内存、网速与高占用进程，支持一键静音麦克风、防息屏常亮、擦屏与快速切换充电上限。',
+          imgLight: 'panel-dark-2x.png',
+          imgDark: 'panel-dark-2x.png',
+          points: [
+            '按内容自适应高度，大屏无多余空白',
+            '关闭面板立即释放视图，不占常驻内存',
+            '支持 CPU / 健康分 / 电池 / 网速 / 合并图标五种样式'
+          ]
+        },
+        display: {
+          title: '外接显示器',
+          desc: '通过 DDC/CI 直接调节外接显示器硬件亮度与护眼色温，无需伸手摸显示器物理按键，同时统计每日亮屏时间。',
+          imgLight: 'display.png',
+          imgDark: 'display.png',
+          points: [
+            '识别多台外接显示器并独立记忆亮度配置',
+            '预设工作与护眼色温场景，一键切换',
+            '支持快捷分辨率与 HiDPI 模式管理'
+          ]
+        },
+        charge: {
+          title: '电池与充电上限',
+          desc: '常年插电办公时设定 80% 充电上限，搭配电池健康度、循环次数与蓝牙外设电量监测，让电池寿命更长。',
+          imgLight: 'charge.png',
+          imgDark: 'charge.png',
+          points: [
+            '独立特权助手仅在启用充电上限时按需安装',
+            '支持接显示器息屏不断网模式',
+            '低电量预警与异常耗电自动记录'
+          ]
+        },
+        network: {
+          title: '网络诊断与 DNS',
+          desc: '检测本地网卡、路由延迟与当前代理状态，一键切换常用公共 DNS 并在「改动与提醒」中保留原始配置随时还原。',
+          imgLight: 'network.png',
+          imgDark: 'network.png',
+          points: [
+            '按应用统计实时上下行网络流量',
+            '切换 DNS 前自动备份原设置，一键恢复',
+            '纯本地探测，不经过任何中转服务器'
+          ]
+        }
+      };
 
-/* ---------- product film ---------- */
-var film = document.getElementById("promo-video");
-var filmStart = document.getElementById("promo-start");
-var filmError = document.getElementById("promo-error");
-var filmLanguage = "zh";
-function syncFilmLanguage(language){
-  if(!film || language === filmLanguage) return;
-  filmLanguage = language;
-  var suffix = language === "en" ? "-en" : "";
-  var videoPath = "https://github.com/yostyang/mac-optimizer/releases/download/v2.13.1/mac-optimizer-promo-45s" + suffix + ".mp4";
-  film.pause();
-  film.muted = true;
-  film.defaultMuted = true;
-  film.poster = "media/mac-optimizer-promo-poster" + suffix + ".jpg";
-  film.querySelector("source").src = videoPath;
-  document.querySelectorAll("a[data-i='film_fallback']").forEach(function(link){ link.href = videoPath; });
-  filmStart.hidden = false;
-  filmError.hidden = true;
-  film.load();
-  film.pause();
-}
-if(film && filmStart){
-  filmStart.hidden = false;
-  filmStart.addEventListener("click", function(){
-    filmError.hidden = true;
-    var request = film.play();
-    if(request && request.catch) request.catch(function(error){ if(error.name !== "AbortError") filmError.hidden = false; });
-  });
-  film.addEventListener("play", function(){ filmStart.hidden = true; filmError.hidden = true; });
-  film.addEventListener("ended", function(){ filmStart.hidden = false; });
-  function filmFailed(){ filmError.hidden = false; filmStart.hidden = true; }
-  film.addEventListener("error", filmFailed);
-  film.querySelectorAll("source").forEach(function(source){ source.addEventListener("error", filmFailed); });
-}
+      var currentTab = 'monitor';
+      var imgEl = document.getElementById('showcaseImg');
+      var titleEl = document.getElementById('showcaseTitle');
+      var descEl = document.getElementById('showcaseDesc');
+      var listEl = document.getElementById('showcaseList');
+      var tabButtons = document.querySelectorAll('.tab-btn');
 
-/* ---------- i18n ---------- */
-var ZH = {};
-document.querySelectorAll("[data-i-aria]").forEach(function(e){ ZH[e.dataset.iAria] = e.getAttribute("aria-label"); });
-document.querySelectorAll("[data-i]").forEach(function(e){ ZH[e.dataset.i] = e.innerHTML; });
+      function isDark() {
+        return document.documentElement.getAttribute('data-theme') === 'dark';
+      }
 
-var EN = {
-  name:"Mac Optimizer",
-  zones_tag:"v2.33.1 · Desktop zones",
-  zones_title:'Stacked windows,<br><span class="grad-text">one clear selection</span>',
-  zones_copy:"Move the pointer to the left edge of a zone. A purple background and white bar mark the front window. Click another icon to switch windows. The marker moves and the icons stay in place.",
-  zones_notes:"Read the 2.33.1 release notes ↗",
-  zones_caption:"Switching from Chrome to Edge to Safari in light and dark modes.",
-  nav_why:"Why", nav_core:"Core", nav_fn:"Features", nav_safe:"Safety", nav_dl:"Download",
-  badge_b:"Open source · Free", badge_a:"v2.34.0", whats_new:"What’s new ↓",
-  h1a:"No restart needed. Make", h1b:"your laggy Mac feel",
-  sub:"Mac suddenly laggy with an external display and a pile of AI tools and browsers open, but nothing looks wrong? Run a quick checkup, find the culprit, fix it on the spot.",
-  cta1:'Download for free<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>',
-  cta2:"Watch the 45-second demo",
-  film_eyebrow:"See it in action", film_title:"See what it does in 45 seconds", film_note:"English-language demo · 1080p",
-  film_label:"Mac Optimizer product film (45 seconds, English)", film_play:"Play the 45-second product film",
-  film_caption:"Live monitoring, charge limits, desktop zones and cleanup restore. Click to play. Muted by default; turn sound on whenever you like.",
-  film_fallback:"Open video directly", film_error:"The video could not play. Try again later or open it directly.",
-  meta:"macOS 13+ <i>·</i> Apple silicon &amp; Intel <i>·</i> v2.34.0 <i>·</i> Free &amp; open source",
-  scroll:"Scroll",
-  chip2:"2 issues fixed",
-  w_title:"Mac Optimizer", w_score:"Health", w_found:"3 issues you can fix", w_fix:"Fix selected (2)",
-  w_burden:"Under some strain", w_found2:"3 issues you can fix",
-  u_sp:"Spotlight index is stuck", u_vpn:"Several VPNs running", u_br:"4 browsers open at once",
-  m1:"Spotlight index stuck", m2:"Two VPNs fighting", m3:"4 browsers open at once", m4:"AI apps running VMs",
-  m5:"5K display render overload", m6:"Memory pressure too high", m7:"DNS hijacked by ISP", m8:"Battery health slipping",
-  pb_eb:"The problem",
-  pb_h2:"Lag is rarely one app's fault",
-  pb_p:"If you're like me, you run a MacBook Pro on an external display with lots of AI tools, apps and browser windows open. And every now and then the whole thing starts to stutter: the mouse and keyboard stop keeping up.",
-  pb_c1n:"Symptom", pb_c2n:"Illusion", pb_c3n:"The cost",
-  pb_c1t:"The mouse stops keeping up",
-  pb_c1d:"Window dragging drops frames, typing lags behind — yet the fans are silent and the chassis is cool. Nothing like thermal throttling.",
-  pb_c2t:"Activity Monitor looks calm",
-  pb_c2d:"No app is hogging the CPU or memory, and nothing has frozen. By all accounts, the Mac should be running fine.",
-  pb_c3t:"A restart fixes it, and ruins it",
-  pb_c3d:"Every open window, running task and bit of work in progress has to start over. The easiest fix is also the most expensive one.",
-  pb_q:"So I wondered: could I fix it without restarting?<span>That's how I vibe coded this little tool.</span>",
-  vs_ot:"Restart",
-  vs_oh:"It works — and everything starts over",
-  vs_o1:"Close every window and tab you had open",
-  vs_o2:"Lose whatever you hadn't saved yet",
-  vs_o3:"Wait for the reboot, then reopen it all",
-  vs_o4:"And a few days later, the same lag is back",
-  vs_nt:"One-click checkup",
-  vs_nh:"Fixed on the spot, nothing lost",
-  vs_n1:"Windows, tabs and tasks stay exactly as they were",
-  vs_n2:"A few seconds of scanning, then a health score",
-  vs_n3:"Only the items you ticked get touched",
-  vs_n4:"You learn why the problem keeps coming back",
-  co_eb:"The core",
-  co_h2:"One-click checkup.<br>Find the real cause.",
-  co_p:"Not another \"clean up junk\" tool. It checks exactly what Activity Monitor can't show: a stuck Spotlight index, VPNs fighting over the network, too many browsers, AI apps quietly running virtual machines in the background.",
-  co_s1t:"Check up", co_s1d:"One click scans the system and gives you a health score from 0 to 100.",
-  co_s2t:"Pick", co_s2d:"Every fixable issue is listed with what it costs you. You decide which ones to fix.",
-  co_s3t:"Fix", co_s3d:"One click to apply. No windows closed, no restart.",
-  r1:"Rebuilding the index takes about 40s", r1t:"Fixable",
-  r2:"2 VPNs are competing for the network", r3:"Keep just the one or two you use", r3t:"Suggestion",
-  bt_eb:"Everything",
-  bt_h2:'Everything you need,<br><span class="grad-text">nothing you don\'t</span>',
-  bt_p:"Track down busy apps and manage battery, display and network settings in one place.",
-  f1t:"Live overview", f1d:"CPU load, free memory and uptime refresh automatically. Sampling speeds up with the panel open and slows down when it closes.",
-  f2t:"Background resource hogs", f2d:"Two VPNs at once fight over the network, and AI apps like Claude run virtual machines in the background. It finds them, shows what they cost, and leaves the decision to you.",
-  f3t:"Ease the load on big displays", f3d:"A 5K ultrawide plus Liquid Glass effects is a lot to render. Based on your macOS version, it opens the exact settings you need.",
-  f4t:"Menu bar dashboard", f4d:"CPU/GPU, memory, disk, network, battery and accessories in an adaptive panel, with keep-awake, charge-limit and dock-mode switches.",
-  f5t:"Battery care", f5d:"View health, cycles, current maximum and design capacity, temperature source and charge/discharge power. Since 2.8, inspect 30-minute and 2-hour power trends; stale or temporarily missing readings are labeled clearly.",
-  f6t:"Charge limit", f6d:"Set a 50–100% charge limit with a 0–10% sailing range, or temporarily charge to 100%. When a Plugable TBT4-UD5 is detected, dock power is preserved even after the charge limit is reached.",
-  f7t:"Display control", f7d:"With DDC/CI, adjust hardware brightness, contrast, color presets, display mode and input source directly. Four scenes switch resolution and HiDPI; writes that succeed but fail readback are explained with a retry option.",
-  f8t:"Network diagnostics", f8d:"Check latency, packet loss and DNS, with TCP connectivity context under VPN/TUN. Run download/upload tests and view total traffic history and per-app connection counts.",
-  f9t:"Bluetooth battery", f9d:"System and BLE accessory battery readings. Keychron HID reads stay opt-in and need Input Monitoring permission. On this K3 Pro (K3P-H3, CKBT51 1.3.2) the HID report is a dead value: after the same reading is unchanged for 24 hours the app shows 未取得 and hints to press Fn+B. A live percentage was not added.",
-  mb_eb:"Menu bar", mb_h2:"Always in your menu bar,<br>with handy quick actions",
-  mb_p:"In 2.11, combine Wi-Fi, volume and battery in one menu bar icon. Customize items, size, arrangement and battery colors. Adjust volume and mute in the panel; location permission is requested only when you enable Wi-Fi names.",
-  mb_cap:"↑ Six quick actions as list rows, with on/off state and shortcut hints",
-  mb_cpu:"CPU 23%", mb_score:"♡ Health 100",
-  fx1t:"Screenshot", fx1d:"Opens the macOS Screenshot tool for captures and screen recordings.",
-  fx2t:"Microphone", fx2d:"Mute or unmute the system microphone in one click, and see at a glance whether it's off.",
-  fx3t:"Keep awake", fx3d:"Stops your Mac from sleeping or dimming during long tasks or presentations. Click again to turn it off.",
-  fx4t:"Clean screen", fx4d:"Turns every display black for 60 seconds so you can wipe the screen without clicking anything.",
-  lv_tag:"v2.34.0 · Live monitoring", lv_h2:"Which apps are growing in memory use?",
-  lv_p:"Click Memory to rank apps by net memory change over up to 60 seconds. Each row shows the time actually sampled, and each app’s total reflects processes that appeared or exited. Search by name or PID to surface a specific process.",
-  lv_caption:"The Memory change column shows the net change and actual sampling time.",
-  rank_a_t:"Start with memory pressure",
-  rank_a_p:"When memory pressure is elevated, click the suggestion to open the corresponding app and inspect its processes.",
-  rank_b_t:"Find a collapsed process",
-  rank_b_p:"Search by name or PID to show matches. Use the arrow keys to select a visible row and Esc to go back one step at a time.",
-  rank_c_t:"Jump from Resource Ranking",
-  rank_c_p:"Resource Ranking and Live Monitoring share the same samples. Select an app and choose View Process Details to jump to it.",
-  lv_notes:"Read the 2.34.0 release notes ↗",
-  lv_m1:"CPU usage · temp · load", lv_m2:"GPU usage · temp", lv_m3:"Memory pressure · swap", lv_m4:"Free disk space", lv_m5:"Network up/down · proxy", lv_m6:"Fan speed", lv_m7:"Battery · health · accessories", lv_m8:"Net memory change by app", lv_m9:"⌘K actions · global hotkey",
-  md_eb:"Appearance", md_h2:"Looks great day and night",
-  md_p:"Follows your system's light or dark mode automatically, with contrast tuned for both on every page. Drag the slider to compare the same page.",
-  md_l:"☀︎ Light mode", md_d:"Dark mode ☾", md_l2:"Light mode", md_d2:"Dark mode",
-  st_eb:"The real thing", st_h2:"Here's what it actually looks like",
-  st_p:"These are real screenshots from the app, not mockups.",
-  s1k:"Battery · Charging", s1t:"A charge limit that protects your battery",
-  s1d:"Authorize the background helper to set a 50–100% charge limit, a 0–10% sailing range, or charge to 100%. In 2.9.2, the app checks the helper actually running after an update, switches away from a stale process, and keeps the existing charge settings.",
-  s2k:"Display", s2t:"Brightness, warmth and resolution in one place",
-  s2d:"With DDC/CI, adjust hardware brightness, contrast, color presets, display mode and input source directly. Four scenes can switch automatically by time; writes that succeed but fail readback show a compatibility notice.",
-  s3k:"Network", s3t:"Network diagnostics and a one-click DNS fix",
-  s3d:"Check latency, packet loss and DNS. ICMP results may be advisory under VPN/TUN. DNS changes save a backup; disconnect the VPN before deciding whether to repair DNS.",
-  s4k:"Accessories", s4t:"Bluetooth device battery",
-  s4d:"Battery levels for mice, keyboards, headphones and remotes in one place. Devices that can't be read show why. Refreshes every 5 minutes with no continuous scanning.",
-  sf_eb:"Safety", sf_h2:"Safe to hand over",
-  sf_p:"You choose which apps to close and confirm cleanup previews. Charge control and DNS changes use an authorized helper.",
-  sf1t:"Never acts on its own", sf1d:"Exception alerts are off by default. Review and confirm the cleanup list before moving items to Trash.",
-  sf2t:"Preview before cleanup", sf2d:"Selected items go to Trash after confirmation. Restore logged items still in Trash in one click, without overwriting existing files.",
-  sf3t:"Authorize when needed", sf3d:"Basic monitoring needs no helper. Charge control and DNS changes require authorization for the background helper.",
-  sf4t:"Fully open source", sf4d:"All the code is on GitHub for anyone to read.",
-  in_eb:"Install", in_h2:"Thirty seconds, done",
-  in_p:"Drag the app into Applications for basic features. Charge control and DNS changes require authorization for the background helper.",
-  in1:"Download the latest Mac-Optimizer-x.x.dmg from the Releases page.",
-  in2:"Open the DMG and drag the app into Applications.",
-  in3:"The app isn't notarized by Apple. If macOS says it can't verify the developer the first time, go to System Settings › Privacy & Security and click \"Open Anyway\" at the bottom. Or run this in Terminal:",
-  copy:"Copy",
-  fi_h2:"Next time it lags,<br>don't reach for restart",
-  fi_p:"Free and open source. Download and run — no sign-up, no account.",
-  fi_gh:"Read the source on GitHub",
-  f10t:"Dock mode", f10d:"Prevent idle sleep while connected to power and an external display; the screen can still turn off. Manual sleep remains available, and quitting releases the assertion.",
-  f11t:"Cleanup preview", f11d:"Scan caches, logs, installers, build outputs and large downloads. Confirm selected items before moving them to Trash; keep a whitelist and operation log.",
-  f12t:"Visible save failures", f12d:"If cleanup records, traffic history, uninstall history or charge settings fail to save, the app shows the reason and a retry action. A failed charge-settings write stops the current limit instead of reporting success.",
-  ft_rel:"Releases", ft_made:"vibe coded with ♥"
-};
-var ROT = { zh:["跟手","流畅","顺手","起飞"], en:["smooth","snappy","fluid","crisp"] };
-var TITLE = {
-  zh:"Mac 一键优化 · 不用重启，也能让卡顿的 Mac 重新跟手",
-  en:"Mac Optimizer · Fix a laggy Mac without restarting"
-};
+      function renderTab(key) {
+        currentTab = key;
+        var item = tabs[key];
+        imgEl.src = isDark() ? item.imgDark : item.imgLight;
+        imgEl.alt = item.title + '界面';
+        titleEl.textContent = item.title;
+        descEl.textContent = item.desc;
+        listEl.innerHTML = item.points.map(function (p) {
+          return '<li><span class="check-dot"></span><span>' + p + '</span></li>';
+        }).join('');
+        tabButtons.forEach(function (btn) {
+          btn.setAttribute('aria-selected', btn.getAttribute('data-tab') === key ? 'true' : 'false');
+        });
+      }
 
-var lang = localStorage.getItem("lang") || (navigator.language.toLowerCase().indexOf("zh")===0 ? "zh" : "en");
-var ri = 0, timer = null;
+      tabButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          renderTab(btn.getAttribute('data-tab'));
+        });
+      });
 
-function apply(l){
-  lang = l;
-  syncFilmLanguage(l);
-  try{ localStorage.setItem("lang", l); }catch(e){}
-  var d = l === "zh" ? ZH : EN;
-  document.documentElement.lang = l === "zh" ? "zh-CN" : "en";
-  document.title = TITLE[l];
-  document.querySelectorAll("[data-i]").forEach(function(e){
-    var v = d[e.dataset.i];
-    if(v !== undefined) e.innerHTML = v;
-  });
-  document.querySelectorAll("[data-i-aria]").forEach(function(e){ var v = d[e.dataset.iAria]; if(v !== undefined) e.setAttribute("aria-label", v); });
-  document.querySelectorAll(".lang button").forEach(function(b){
-    b.classList.toggle("on", b.dataset.l === l);
-  });
-  ri = 0;
-  spin();
-  if(timer) clearInterval(timer);
-  timer = setInterval(spin, 2200);
-}
-function spin(){
-  var el = document.getElementById("rot");
-  if(!el) return;
-  var w = ROT[lang];
-  el.innerHTML = "<span>" + w[ri % w.length] + "</span>";
-  ri++;
-}
-document.querySelectorAll(".lang button").forEach(function(b){
-  b.addEventListener("click", function(){ apply(b.dataset.l); });
-});
-apply(lang);
+      var toggleBtn = document.getElementById('themeToggle');
+      var iconEl = document.getElementById('themeIcon');
 
-/* ---------- marquee duplicate ---------- */
-var mq = document.getElementById("mq");
-if(mq) mq.innerHTML += mq.innerHTML;
+      function syncThemeIcon() {
+        if (isDark()) {
+          iconEl.innerHTML = '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>';
+        } else {
+          iconEl.innerHTML = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>';
+        }
+        renderTab(currentTab);
+      }
 
-/* ---------- header + progress ---------- */
-var hd = document.getElementById("hd");
-var prog = document.getElementById("prog");
-var ticking = false;
-function onScroll(){
-  var y = window.pageYOffset || document.documentElement.scrollTop;
-  hd.classList.toggle("scrolled", y > 30);
-  var h = document.documentElement.scrollHeight - window.innerHeight;
-  prog.style.width = (h > 0 ? (y / h) * 100 : 0) + "%";
-  if(!reduce) parallax(y);
-  ticking = false;
-}
-window.addEventListener("scroll", function(){
-  if(!ticking){ ticking = true; requestAnimationFrame(onScroll); }
-}, {passive:true});
+      toggleBtn.addEventListener('click', function () {
+        var next = isDark() ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        localStorage.setItem('mo-theme', next);
+        syncThemeIcon();
+      });
 
-/* ---------- reveal ---------- */
-var io = new IntersectionObserver(function(es){
-  es.forEach(function(e){
-    if(e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target); }
-  });
-}, {threshold:.12, rootMargin:"0px 0px -8% 0px"});
-document.querySelectorAll(".rv").forEach(function(e){ io.observe(e); });
-
-/* ---------- ring + score ---------- */
-var ring = document.getElementById("ringfg");
-var numEl = document.getElementById("scoreNum");
-var C = 326.7;
-function animateScore(){
-  var target = 62, t0 = null, dur = 1700;
-  ring.style.strokeDashoffset = C;
-  function step(ts){
-    if(!t0) t0 = ts;
-    var p = Math.min(1, (ts - t0) / dur);
-    var e = 1 - Math.pow(1 - p, 3);
-    var v = Math.round(target * e);
-    numEl.textContent = v;
-    ring.style.strokeDashoffset = C * (1 - (target * e) / 100);
-    if(p < 1) requestAnimationFrame(step);
-  }
-  setTimeout(function(){ requestAnimationFrame(step); }, 520);
-}
-if(reduce){
-  numEl.textContent = "62";
-  ring.style.strokeDashoffset = C * (1 - .62);
-} else {
-  animateScore();
-}
-
-/* ---------- tilt + parallax ---------- */
-var tilt = document.getElementById("tilt");
-var hero = document.querySelector(".hero");
-if(tilt && !reduce && window.matchMedia("(hover:hover)").matches){
-  var tx = 0, ty = 0, cx = 0, cy = 0, raf = null;
-  hero.addEventListener("pointermove", function(e){
-    var r = hero.getBoundingClientRect();
-    tx = ((e.clientX - r.left) / r.width - .5) * 9;
-    ty = ((e.clientY - r.top) / r.height - .5) * -6;
-    if(!raf) raf = requestAnimationFrame(tiltLoop);
-  });
-  function tiltLoop(){
-    cx += (tx - cx) * .08;
-    cy += (ty - cy) * .08;
-    tilt.style.transform = "rotateY(" + cx.toFixed(2) + "deg) rotateX(" + cy.toFixed(2) + "deg)";
-    if(Math.abs(tx - cx) > .01 || Math.abs(ty - cy) > .01){ raf = requestAnimationFrame(tiltLoop); }
-    else { raf = null; }
-  }
-}
-var hv = document.querySelector(".hero-visual");
-function parallax(y){
-  if(hv && y < window.innerHeight * 1.4){
-    hv.style.transform = "translateY(" + (y * .1).toFixed(1) + "px)";
-    hv.style.opacity = String(Math.max(0, 1 - y / (window.innerHeight * .95)));
-  }
-}
-
-/* ---------- card spotlight ---------- */
-document.querySelectorAll(".card, .pcard, .sitem").forEach(function(c){
-  c.addEventListener("pointermove", function(e){
-    var r = c.getBoundingClientRect();
-    c.style.setProperty("--mx", (e.clientX - r.left) + "px");
-    c.style.setProperty("--my", (e.clientY - r.top) + "px");
-  });
-});
-
-/* ---------- sticky stack ---------- */
-var cards = Array.prototype.slice.call(document.querySelectorAll(".scard"));
-var stackOn = {matches:false}; /* 堆叠效果已关闭：卡片按普通块滚动，不再重叠 */
-function stackUpdate(){
-  if(!stackOn.matches) return;
-  for(var i = 0; i < cards.length; i++){
-    var c = cards[i];
-    var next = cards[i + 1];
-    var p = 0;
-    if(next){
-      var nr = next.getBoundingClientRect();
-      var start = window.innerHeight * .92;
-      var end = window.innerHeight * .14;
-      p = (start - nr.top) / (start - end);
-      p = Math.max(0, Math.min(1, p));
-    }
-    c.style.setProperty("--p", p.toFixed(3));
-  }
-}
-window.addEventListener("scroll", function(){
-  if(!reduce) requestAnimationFrame(stackUpdate);
-}, {passive:true});
-window.addEventListener("resize", stackUpdate);
-stackUpdate();
-
-
-/* ---------- light/dark compare ---------- */
-(function(){var f=document.getElementById("cmp");if(!f)return;var r=f.querySelector(".cmp-range");
-r.addEventListener("input",function(){f.style.setProperty("--x",r.value+"%")});})();
-
-/* ---------- magnetic buttons ---------- */
-if(!reduce && window.matchMedia("(hover:hover)").matches){
-  document.querySelectorAll(".btn").forEach(function(b){
-    b.addEventListener("pointermove", function(e){
-      var r = b.getBoundingClientRect();
-      var x = (e.clientX - r.left - r.width / 2) / r.width * 10;
-      var y = (e.clientY - r.top - r.height / 2) / r.height * 8;
-      b.style.transform = "translate(" + x.toFixed(1) + "px," + (y - 2).toFixed(1) + "px)";
-    });
-    b.addEventListener("pointerleave", function(){ b.style.transform = ""; });
-  });
-}
-
-/* ---------- copy ---------- */
-var cb = document.getElementById("copybtn");
-if(cb) cb.addEventListener("click", function(){
-  var txt = 'xattr -dr com.apple.quarantine "/Applications/Mac一键优化.app"';
-  var done = function(){ cb.textContent = lang === "zh" ? "已复制" : "Copied"; setTimeout(function(){ cb.textContent = lang === "zh" ? "复制" : "Copy"; }, 1600); };
-  if(navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(txt).then(done, done);
-  } else {
-    var ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select();
-    try{ document.execCommand("copy"); }catch(e){} document.body.removeChild(ta); done();
-  }
-});
-
-onScroll();
-})();
-</script>
+      syncThemeIcon();
+    })();
+  </script>
 </body>
 </html>

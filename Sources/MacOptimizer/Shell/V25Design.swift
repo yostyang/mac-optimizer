@@ -8,21 +8,22 @@ import AppKit
 private let statusGood = good, statusWarn = warn, statusBad = bad
 
 enum DS {
-    // 2.32 表面提亮与深色层级扶正：浅色通透冷白；深色告别死黑，严格遵循 sidebar < window < card < raised 正向明度阶梯
-    static let window = dyn(NSColor(srgbRed: 0xF6 / 255.0, green: 0xF7 / 255.0, blue: 0xFB / 255.0, alpha: 1),
-                            NSColor(srgbRed: 0x1D / 255.0, green: 0x1F / 255.0, blue: 0x2E / 255.0, alpha: 1))   // #F6F7FB / #1D1F2E
+    // Tone UI 90/9/1 暖中性表面体系：浅色暖纸（Sand）；深色暖黑曜石（Warm Obsidian），严格保持 sidebar < window < card < raised 正向明度阶梯
+    static let window = dyn(NSColor(srgbRed: 0xF7 / 255.0, green: 0xF7 / 255.0, blue: 0xF5 / 255.0, alpha: 1),
+                            NSColor(srgbRed: 0x16 / 255.0, green: 0x16 / 255.0, blue: 0x15 / 255.0, alpha: 1))   // #F7F7F5 / #161615
     static let card = dyn(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1),
-                          NSColor(srgbRed: 0x25 / 255.0, green: 0x28 / 255.0, blue: 0x3B / 255.0, alpha: 1))      // #FFFFFF / #25283B
-    static let raised = dyn(NSColor(srgbRed: 0xFA / 255.0, green: 0xFB / 255.0, blue: 0xFD / 255.0, alpha: 1),
-                            NSColor(srgbRed: 0x2D / 255.0, green: 0x30 / 255.0, blue: 0x46 / 255.0, alpha: 1))    // #FAFBFD / #2D3046
-    static let sidebar = dyn(NSColor(srgbRed: 0xF1 / 255.0, green: 0xF2 / 255.0, blue: 0xF8 / 255.0, alpha: 1),
-                             NSColor(srgbRed: 0x19 / 255.0, green: 0x1B / 255.0, blue: 0x28 / 255.0, alpha: 1))   // #F1F2F8 / #191B28
-    // 描边：卡片用 1px 细线，深色略提亮以勾勒卡片轮廓
-    static let border = dyn(NSColor.black.withAlphaComponent(0.075), NSColor.white.withAlphaComponent(0.105))
-    static let borderStrong = dyn(NSColor.black.withAlphaComponent(0.14), NSColor.white.withAlphaComponent(0.18))
-    static let separator = dyn(NSColor.black.withAlphaComponent(0.06), NSColor.white.withAlphaComponent(0.08))
-    static let hover = dyn(NSColor.black.withAlphaComponent(0.04), NSColor.white.withAlphaComponent(0.05))
-    static let press = dyn(NSColor.black.withAlphaComponent(0.07), NSColor.white.withAlphaComponent(0.08))
+                          NSColor(srgbRed: 0x1E / 255.0, green: 0x1E / 255.0, blue: 0x1C / 255.0, alpha: 1))      // #FFFFFF / #1E1E1C
+    static let raised = dyn(NSColor(srgbRed: 0xFA / 255.0, green: 0xF9 / 255.0, blue: 0xF7 / 255.0, alpha: 1),
+                            NSColor(srgbRed: 0x26 / 255.0, green: 0x26 / 255.0, blue: 0x24 / 255.0, alpha: 1))    // #FAF9F7 / #262624
+    static let sidebar = dyn(NSColor(srgbRed: 0xF1 / 255.0, green: 0xF1 / 255.0, blue: 0xEE / 255.0, alpha: 1),
+                             NSColor(srgbRed: 0x11 / 255.0, green: 0x11 / 255.0, blue: 0x10 / 255.0, alpha: 1))   // #F1F1EE / #111110
+    // 描边：克制 1px 细线，深色暖黑卡片搭配顶部 1px 微高光（rim）
+    static let border = dyn(NSColor.black.withAlphaComponent(0.07), NSColor.white.withAlphaComponent(0.09))
+    static let borderStrong = dyn(NSColor.black.withAlphaComponent(0.13), NSColor.white.withAlphaComponent(0.16))
+    static let rim = dyn(NSColor.clear, NSColor.white.withAlphaComponent(0.08))
+    static let separator = dyn(NSColor.black.withAlphaComponent(0.055), NSColor.white.withAlphaComponent(0.075))
+    static let hover = dyn(NSColor.black.withAlphaComponent(0.035), NSColor.white.withAlphaComponent(0.045))
+    static let press = dyn(NSColor.black.withAlphaComponent(0.065), NSColor.white.withAlphaComponent(0.075))
 
     // 圆角只保留 3 种
     enum r { static let card: CGFloat = 12; static let control: CGFloat = 6; static let pill: CGFloat = 999 }
@@ -47,9 +48,9 @@ enum DS {
     // 图标、圆环、曲线、进度条继续用 accent / good / warn / bad；小字一律用这里的令牌。
     // 取值按 WCAG sRGB 相对亮度计算，浅深两套在 window / card / raised / sidebar 上都 ≥ 4.5:1（见 V212Tests）。
     enum text {
-        /// 次级文字：说明、单位、列头、角标。浅色固定 #62626E，深色随提亮卡片同步升至 #B4B7C9（全部 ≥ 4.55:1）
+        /// 次级文字：说明、单位、列头、角标。浅色保持 #62626E，深色采用暖中性 #B5B3AD（全表面 ≥ 5.2:1）
         static let secondary = dyn(NSColor(srgbRed: 0x62 / 255.0, green: 0x62 / 255.0, blue: 0x6E / 255.0, alpha: 1),
-                                   NSColor(srgbRed: 0xB4 / 255.0, green: 0xB7 / 255.0, blue: 0xC9 / 255.0, alpha: 1))   // #62626E / #B4B7C9
+                                   NSColor(srgbRed: 0xB5 / 255.0, green: 0xB3 / 255.0, blue: 0xAD / 255.0, alpha: 1))   // #62626E / #B5B3AD
         /// 正常 / 完成的文字
         static let good = dyn(NSColor(srgbRed: 0x08 / 255.0, green: 0x74 / 255.0, blue: 0x4F / 255.0, alpha: 1),
                               NSColor(srgbRed: 0x4A / 255.0, green: 0xDE / 255.0, blue: 0x9B / 255.0, alpha: 1))       // #08744F / #4ADE9B
@@ -127,10 +128,13 @@ enum DS {
         return c
     }
 
+    // Tone UI 克制动效：日常 ≤ 250ms，退出快于进入（160ms enter / 110ms exit）
     static let motionMicro: Double = 0.07
+    static let motionExit: Double = 0.11
     static let motionFast: Double = 0.12
     static let motionSettle: Double = 0.12
-    static let motionPanel: Double = 0.22
+    static let motionEnter: Double = 0.16
+    static let motionPanel: Double = 0.20
     static let pressScale: CGFloat = 0.98
     static let breathe: Double = 2.4
     static let pulse: Double = 1.2
@@ -262,9 +266,8 @@ struct MetricStat: Equatable {
         HStack(spacing: 5) {
             Circle().fill(tint).frame(width: 5, height: 5).accessibilityHidden(true)
             Text(title).font(DS.cap(.medium)).lineLimit(1).contrastTarget("pill.status")
-        }.padding(.horizontal, 8).padding(.vertical, 5)
-            .background(Capsule().fill(Color.primary.opacity(0.04)))
-            .overlay(Capsule().strokeBorder(DS.border, lineWidth: 1))
+        }.padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Capsule().fill(Color.primary.opacity(0.055)))
             .accessibilityElement(children: .combine)
     }
 }
@@ -336,36 +339,44 @@ struct VisualEffect: NSViewRepresentable {
     }
 }
 
+/// Tone UI 诚实实色表面（Honest Surfaces）：主工作区、侧栏、底栏统一使用实色令牌，避免桌面透色干扰对比度与 WindowServer 合成；仅浮层按需传 translucent = true。
 struct Vibrancy: View {
     var material: NSVisualEffectView.Material = .underWindowBackground
     var solid: Color = DS.window
+    var translucent = false
     var body: some View {
-        if MOTests.active { solid } else { VisualEffect(material: material) }
+        if translucent && !MOTests.active { VisualEffect(material: material) } else { solid }
     }
 }
 
-// MARK: - 图标：2.32 通透提亮轻透风（20%/26% 亮色底 + 高明度实心图形色，去除 .hierarchical 半透明衰减；选中态切纯白）
+// MARK: - 图标：Tone UI 奥卡姆剃刀（默认去掉彩色方框 Chrome，用克制净色 SF Symbol；仅大尺寸空状态保留轻量柔底）
 struct IconBadge: View {
     @Environment(\.colorScheme) private var scheme
     let symbol: String
     var tint: Color = accent
     var size: CGFloat = DS.Icon.badge
     var selected = false
+    var boxed: Bool? = nil
     var body: some View {
         let v = DS.vivid(tint)
-        let bgAlpha = scheme == .dark ? 0.26 : 0.20
-        let borderAlpha = scheme == .dark ? 0.36 : 0.28
-        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        shape
-            .fill(selected ? AnyShapeStyle(Color.white.opacity(0.24)) : AnyShapeStyle(v.opacity(bgAlpha)))
-            .frame(width: size, height: size)
-            .overlay(
-                shape.strokeBorder(selected ? Color.white.opacity(0.22) : v.opacity(borderAlpha), lineWidth: 0.85)
-            )
-            .overlay(Image(systemName: symbol)
-                .font(.system(size: size * 0.54, weight: .semibold))   // 图标：随方块尺寸计算
-                .foregroundColor(selected ? .white : v))
-            .accessibilityHidden(true)
+        let showBox = boxed ?? (size >= DS.Icon.hero)
+        if showBox {
+            let bgAlpha = scheme == .dark ? 0.18 : 0.11
+            let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            shape
+                .fill(selected ? AnyShapeStyle(Color.white.opacity(0.22)) : AnyShapeStyle(v.opacity(bgAlpha)))
+                .frame(width: size, height: size)
+                .overlay(Image(systemName: symbol)
+                    .font(.system(size: size * 0.52, weight: .medium))   // 图标：随尺寸计算
+                    .foregroundColor(selected ? .white : v))
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: symbol)
+                .font(.system(size: max(13, size * 0.64), weight: .medium))   // 图标：随容器尺寸计算
+                .foregroundColor(selected ? .white : (tint == accent ? DS.text.secondary : v))
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -398,7 +409,7 @@ struct RowIcon: View {
     }
 }
 
-// MARK: - 快捷键提示
+// MARK: - 快捷键提示（去多余外框，靠轻底色区分）
 struct Kbd: View {
     let text: String
     var on: Bool = false
@@ -409,9 +420,7 @@ struct Kbd: View {
             .contrastTarget(on ? "kbd.on" : "kbd")
             .padding(.horizontal, 5).padding(.vertical, 1.5)
             .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous)
-                .fill(on ? Color.white.opacity(0.18) : Color.primary.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous)
-                .strokeBorder(on ? Color.white.opacity(0.16) : DS.border, lineWidth: 1))
+                .fill(on ? Color.white.opacity(0.18) : Color.primary.opacity(0.055)))
     }
 }
 
@@ -513,9 +522,10 @@ final class ToastCenter: ObservableObject {
     func show(_ text: String, symbol: String = "checkmark.circle.fill", tint: Color = good) {
         work?.cancel()
         let msg = ToastMessage(text: text, symbol: symbol, tint: tint)
-        withAnimation(.easeOut(duration: DS.motionFast)) { current = msg }
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(reduce ? nil : .easeOut(duration: DS.motionEnter)) { current = msg }
         let w = DispatchWorkItem { [weak self] in
-            withAnimation(.easeIn(duration: DS.motionFast)) { self?.current = nil }
+            withAnimation(reduce ? nil : .easeIn(duration: DS.motionExit)) { self?.current = nil }
         }
         work = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: w)
@@ -568,8 +578,21 @@ struct SearchField: View {
         .padding(.horizontal, 10).frame(height: 32)
         .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous).fill(DS.card))
         .overlay(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous)
-            .strokeBorder(focused ? accent.opacity(0.7) : DS.border, lineWidth: 1))
+            .strokeBorder(focused ? accent.opacity(0.8) : DS.border, lineWidth: 1))
+        .toneFocusRing(focused: focused, cornerRadius: DS.r.control)
         .onAppear { if autoFocus { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focused = true } } }
+    }
+}
+
+/// Tone UI 双环键盘焦点（2px 间隙 + 2px 焦点外环）
+extension View {
+    func toneFocusRing(focused: Bool, cornerRadius: CGFloat = DS.r.control) -> some View {
+        overlay(
+            RoundedRectangle(cornerRadius: cornerRadius + 2, style: .continuous)
+                .stroke(accent.opacity(focused ? 0.35 : 0), lineWidth: 2)
+                .padding(-2.5)
+                .allowsHitTesting(false)
+        )
     }
 }
 

@@ -536,7 +536,7 @@ struct DashboardView: View {
         PageScaffold {
             VStack(alignment: .leading, spacing: DS.cardGap) {
                 HStack(alignment: .center) {
-                    PageHeader(title: "实时监控", sub: "点击 CPU 或内存卡片可联动下方应用与进程排行")
+                    PageHeader(title: "实时监控")
                     Spacer(minLength: 8)
                     ActiveStatusPills()
                 }
@@ -670,28 +670,37 @@ enum Overlay {
 }
 struct CleanHint: View {
     let seconds: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = true
     var body: some View {
         ZStack {
             Color.black
             Text("擦屏模式 · 按 Esc 退出 · \(seconds) 秒后自动结束").font(DS.body(.medium)).foregroundColor(.white.opacity(0.55)).opacity(shown ? 1 : 0)
-        }.onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { withAnimation(.easeOut(duration: 0.8)) { shown = false } } }
+        }.onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: DS.motionEnter)) { shown = false }
+            }
+        }
     }
 }
 struct GlowAlert: View {
     let level: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 0).strokeBorder(LinearGradient(colors: [bad, warn, bad], startPoint: .top, endPoint: .bottom), lineWidth: pulse ? 34 : 16)
-                .blur(radius: 22).opacity(pulse ? 0.95 : 0.55)
+            RoundedRectangle(cornerRadius: 0).strokeBorder(LinearGradient(colors: [bad, warn, bad], startPoint: .top, endPoint: .bottom), lineWidth: (reduceMotion || !pulse) ? 18 : 30)
+                .blur(radius: 22).opacity((reduceMotion || !pulse) ? 0.65 : 0.92)
             VStack(spacing: 10) {
                 Image(systemName: BatteryLevel.of(level).symbol ?? "battery.0").font(.system(size: 17)).foregroundColor(BatteryLevel.of(level).graphic)   // 图标
-                Text("电量仅剩 \(level)%").font(DS.title(.bold))
+                Text("电量仅剩 \(level)%").font(DS.title(.semibold))
                 Text("请尽快接上电源 · 按 Esc 关闭").font(DS.body()).foregroundColor(DS.text.secondary)
                 Button("知道了") { Overlay.close() }.buttonStyle(PillButton())
-            }.padding(28).background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.regularMaterial))
-        }.onAppear { withAnimation(.easeInOut(duration: 1).repeatForever()) { pulse = true } }
+            }.padding(28).background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.regularMaterial))
+        }.onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1).repeatForever(autoreverses: true)) { pulse = true }
+        }
     }
 }
 

@@ -190,8 +190,7 @@ struct BarButton: View {
                 if let kbd { Kbd(text: kbd) }
             }
             .padding(.horizontal, 8).frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous).fill(Color.primary.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous).strokeBorder(DS.border, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: DS.r.control, style: .continuous).fill(Color.primary.opacity(0.055)))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier(id).accessibilityLabel(title)
     }

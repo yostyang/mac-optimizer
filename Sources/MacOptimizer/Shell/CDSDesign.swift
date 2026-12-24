@@ -32,14 +32,18 @@ enum CDS {
     }
 }
 
-/// 主色呼吸点：充电/活动状态指示，不常驻采样，纯 SwiftUI 动画（颜色已改回原主色，不再是陶土橙）
+/// 主色呼吸点：充电/活动状态指示，尊重系统「减弱动态效果」
 struct ClayDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var on = false
     var body: some View {
         Circle().fill(accent).frame(width: 8, height: 8)
-            .opacity(on ? 1 : 0.35)
-            .scaleEffect(on ? 1 : 0.8)
-            .onAppear { withAnimation(.easeInOut(duration: DS.breathe / 2).repeatForever(autoreverses: true)) { on = true } }
+            .opacity(reduceMotion ? 0.85 : (on ? 1 : 0.4))
+            .scaleEffect(reduceMotion ? 1 : (on ? 1 : 0.85))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: DS.breathe / 2).repeatForever(autoreverses: true)) { on = true }
+            }
             .accessibilityHidden(true)
     }
 }
