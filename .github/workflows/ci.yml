@@ -7,6 +7,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: 项目规则检查与反例
+        run: |
+          python3 -B checks/project_contracts.py
+          python3 -B -m unittest discover -s checks -v
       - name: 选最新 Xcode（runner 默认工具链过旧，部分表达式类型检查超时）
         run: |
           ls /Applications | grep -i xcode

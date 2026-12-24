@@ -73,41 +73,63 @@ enum Readers {
         return Date().timeIntervalSince1970 - Double(tv.tv_sec)
     }
 
-    // CPU：host_processor_info 差值
+    // CPU：host_processor_info 差值（零堆分配热路径）
     private nonisolated(unsafe) static var prevTicks: [UInt32] = []
     static func cpuUsage() -> Double {
         var count: mach_msg_type_number_t = 0; var info: processor_info_array_t?; var n: natural_t = 0
         guard host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &n, &info, &count) == KERN_SUCCESS, let info else { return 0 }
         defer { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), vm_size_t(Int(count) * MemoryLayout<integer_t>.stride)) }
-        let ticks = (0..<Int(count)).map { UInt32(bitPattern: info[$0]) }
-        defer { prevTicks = ticks }
-        guard prevTicks.count == ticks.count else { return 0 }
+        let totalCount = Int(count)
+        if prevTicks.count != totalCount {
+            prevTicks = [UInt32](repeating: 0, count: totalCount)
+            for i in 0..<totalCount { prevTicks[i] = UInt32(bitPattern: info[i]) }
+            return 0
+        }
         var busy: UInt64 = 0, total: UInt64 = 0
+        let stride = Int(CPU_STATE_MAX)
+        let iUser = Int(CPU_STATE_USER), iSys = Int(CPU_STATE_SYSTEM), iIdle = Int(CPU_STATE_IDLE), iNice = Int(CPU_STATE_NICE)
         for c in 0..<Int(n) {
-            let b = c * Int(CPU_STATE_MAX)
-            var d = [UInt64](repeating: 0, count: Int(CPU_STATE_MAX))
-            for k in 0..<Int(CPU_STATE_MAX) { d[k] = UInt64(ticks[b + k] &- prevTicks[b + k]) }
-            busy += d[Int(CPU_STATE_USER)] + d[Int(CPU_STATE_SYSTEM)] + d[Int(CPU_STATE_NICE)]
-            total += d.reduce(0, +)
+            let b = c * stride
+            let u = UInt32(bitPattern: info[b + iUser])
+            let s = UInt32(bitPattern: info[b + iSys])
+            let id = UInt32(bitPattern: info[b + iIdle])
+            let ni = UInt32(bitPattern: info[b + iNice])
+            let du = UInt64(u &- prevTicks[b + iUser])
+            let ds = UInt64(s &- prevTicks[b + iSys])
+            let did = UInt64(id &- prevTicks[b + iIdle])
+            let dni = UInt64(ni &- prevTicks[b + iNice])
+            prevTicks[b + iUser] = u; prevTicks[b + iSys] = s; prevTicks[b + iIdle] = id; prevTicks[b + iNice] = ni
+            busy &+= du &+ ds &+ dni
+            total &+= du &+ ds &+ did &+ dni
         }
         return total > 0 ? min(100, Double(busy) / Double(total) * 100) : 0
     }
     static func loadAvg() -> [Double] { var l = [Double](repeating: 0, count: 3); getloadavg(&l, 3); return l }
 
-    // 内存
+    // 内存（缓存不可变物理内存总量与页大小）
+    private static let totalMemoryBytes: Double = Double(sysctlInt("hw.memsize") ?? 0)
+    private static let pageSizeBytes: Double = Double(getpagesize())
     static func memory(into s: inout Snapshot) {
         var st = vm_statistics64(); var cnt = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
         let r = withUnsafeMutablePointer(to: &st) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(cnt)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &cnt) } }
-        let page = Double(getpagesize())
-        let total = Double(sysctlInt("hw.memsize") ?? 0)
-        s.memTotalGB = total / 1_073_741_824
+        s.memTotalGB = totalMemoryBytes / 1_073_741_824
         if r == KERN_SUCCESS {
             let app = Double(st.internal_page_count) - Double(st.purgeable_count)
-            s.memUsedGB = (app + Double(st.wire_count) + Double(st.compressor_page_count)) * page / 1_073_741_824
+            s.memUsedGB = (app + Double(st.wire_count) + Double(st.compressor_page_count)) * pageSizeBytes / 1_073_741_824
         }
         s.memPressure = sysctlInt("kern.memorystatus_vm_pressure_level") ?? 1
         var sw = xsw_usage(); var size = MemoryLayout<xsw_usage>.size
         if sysctlbyname("vm.swapusage", &sw, &size, nil, 0) == 0 { s.swapUsedGB = Double(sw.xsu_used) / 1_073_741_824 }
+    }
+    /// 直接通过 Mach VM 统计计算可用内存占比（0~100），替代 /usr/bin/memory_pressure 子进程
+    static func memoryFreePercent() -> Int {
+        var st = vm_statistics64(); var cnt = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
+        let r = withUnsafeMutablePointer(to: &st) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(cnt)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &cnt) } }
+        guard r == KERN_SUCCESS, totalMemoryBytes > 0 else { return 50 }
+        let totalPages = totalMemoryBytes / pageSizeBytes
+        let usedPages = max(0, Double(st.internal_page_count) - Double(st.purgeable_count)) + Double(st.wire_count) + Double(st.compressor_page_count)
+        let freePct = Int(((totalPages - usedPages) / totalPages * 100).rounded())
+        return max(0, min(100, freePct))
     }
 
     // 磁盘
@@ -117,19 +139,19 @@ enum Readers {
         s.diskFreeGB = Double(v?.volumeAvailableCapacityForImportantUsage ?? 0) / 1e9
     }
 
-    // 网络
+    // 网络（复用单例 SCDynamicStore，避免每次采样新建 configd Mach 端口）
     private nonisolated(unsafe) static var prevNet: (UInt64, UInt64, Date, String)?
     private nonisolated(unsafe) static var ifaceNames: [String: String] = [:]
+    private nonisolated(unsafe) static let netStore: SCDynamicStore? = SCDynamicStoreCreate(nil, "MacOptimizer" as CFString, nil, nil)
     static func network(into s: inout Snapshot) {
-        let store = SCDynamicStoreCreate(nil, "MacOptimizer" as CFString, nil, nil)
-        let g = store.flatMap { SCDynamicStoreCopyValue($0, "State:/Network/Global/IPv4" as CFString) } as? [String: Any]
+        let g = netStore.flatMap { SCDynamicStoreCopyValue($0, "State:/Network/Global/IPv4" as CFString) } as? [String: Any]
         let primary = g?["PrimaryInterface"] as? String ?? ""
         s.netIface = primary
         if ifaceNames.isEmpty, let all = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] {
             for i in all { if let b = SCNetworkInterfaceGetBSDName(i) as String?, let n = SCNetworkInterfaceGetLocalizedDisplayName(i) as String? { ifaceNames[b] = n } }
         }
         s.netKind = primary.isEmpty ? "未连接" : (primary.hasPrefix("utun") ? "VPN 隧道" : (ifaceNames[primary] ?? primary))
-        if let px = SCDynamicStoreCopyProxies(nil) as? [String: Any] {
+        if let px = SCDynamicStoreCopyProxies(netStore) as? [String: Any] {
             func on(_ k: String) -> Bool { (px[k] as? Int ?? 0) == 1 }
             var m: [String] = []
             if on("SOCKSEnable") { m.append("SOCKS") }
@@ -243,28 +265,34 @@ enum Readers {
         return nil
     }
 
-    // 外接设备电量：系统已通过 IOKit 公开 BatteryPercent 的设备（苹果配件、部分 HID 设备）
+    // 外接设备电量：只匹配 HID / 蓝牙设备类（~30 节点），不再递归扫描整棵 3000+ 节点 IORegistry
     static func devices() -> [DeviceBattery] {
-        var iterator: io_iterator_t = 0
-        guard IORegistryCreateIterator(kIOMainPortDefault, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &iterator) == KERN_SUCCESS else { return [] }
-        defer { IOObjectRelease(iterator) }
         var out: [DeviceBattery] = []
-        while case let entry = IOIteratorNext(iterator), entry != 0 {
-            defer { IOObjectRelease(entry) }
-            var className = [CChar](repeating: 0, count: 128); IOObjectGetClass(entry, &className)
-            guard !String(cString: className).hasPrefix("IODTNVRAM"),
-                  let percent = IORegistryEntryCreateCFProperty(entry, "BatteryPercent" as CFString, nil, 0)?.takeRetainedValue() as? NSNumber,
-                  (0...100).contains(percent.intValue) else { continue }
-            let flags = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
-            guard let name = IORegistryEntrySearchCFProperty(entry, kIOServicePlane, "Product" as CFString, nil, flags) as? String, !name.isEmpty else { continue }
-            if !out.contains(where: { $0.name == name }) { out.append(DeviceBattery(name: name, percent: percent.intValue, kind: BTKind.symbol(name, minor: ""))) }
+        var seen = Set<String>()
+        let parentFlags = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+        for serviceClass in ["IOHIDDevice", "IOHIDEventService"] {
+            var iterator: io_iterator_t = 0
+            guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(serviceClass), &iterator) == KERN_SUCCESS else { continue }
+            defer { IOObjectRelease(iterator) }
+            while case let entry = IOIteratorNext(iterator), entry != 0 {
+                defer { IOObjectRelease(entry) }
+                guard let percent = IORegistryEntryCreateCFProperty(entry, "BatteryPercent" as CFString, nil, 0)?.takeRetainedValue() as? NSNumber,
+                      (0...100).contains(percent.intValue) else { continue }
+                guard let name = IORegistryEntrySearchCFProperty(entry, kIOServicePlane, "Product" as CFString, nil, parentFlags) as? String, !name.isEmpty else { continue }
+                if seen.insert(name).inserted {
+                    out.append(DeviceBattery(name: name, percent: percent.intValue, kind: BTKind.symbol(name, minor: "")))
+                }
+            }
         }
         return out
     }
 
-    // 进程：proc_pidinfo 差值（只能读到当前用户的进程，系统进程无权限读取会被跳过）
+    // 进程：单次 PROC_PIDTASKALLINFO 系统调用同时取 CPU/RSS 与启动时间/进程名，syscall 减半
     private nonisolated(unsafe) static var prevProc: [Int32: UInt64] = [:]
     private nonisolated(unsafe) static var prevProcTime: UInt64 = 0
+    private static let lastProcCPUBox = LockedBox<[Int32: Double]>([:])
+    /// 供一键体检直接复用的最近一次进程 CPU 占比快照（零子进程）
+    static func cachedProcCPU() -> [Int32: Double] { lastProcCPUBox.value }
     /// 进程元信息缓存带启动时间：进程号被系统复用时重新解析名称、路径与归属
     private nonisolated(unsafe) static var procMeta: [Int32: (start: Date?, name: String, path: String, owner: ProcOwner)] = [:]
     private static let growthTracker = ProcGrowthTracker()
@@ -276,31 +304,46 @@ enum Readers {
         let got = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.size))
         let now = mach_absolute_time()
         let dtNs = prevProcTime > 0 ? Double(now - prevProcTime) * timebase : 0
+        let expectedSize = Int32(MemoryLayout<proc_taskallinfo>.size)
         var cur: [Int32: UInt64] = [:]
+        var cpuMap: [Int32: Double] = [:]
         var raws: [RawProcSample] = []
-        raws.reserveCapacity(Int(max(0, got)))
+        let cap = Int(max(0, got))
+        cur.reserveCapacity(cap)
+        cpuMap.reserveCapacity(cap)
+        raws.reserveCapacity(cap)
 
-        for pid in pids.prefix(Int(max(0, got))) where pid > 0 {
-            var ti = proc_taskinfo()
-            let r = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, Int32(MemoryLayout<proc_taskinfo>.size))
-            guard r == Int32(MemoryLayout<proc_taskinfo>.size) else { continue }
+        for pid in pids.prefix(cap) where pid > 0 {
+            var all = proc_taskallinfo()
+            let r = proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &all, expectedSize)
+            guard r == expectedSize else { continue }
+            let ti = all.ptinfo
             let t = ti.pti_total_user + ti.pti_total_system
             cur[pid] = t
-            let start = ProcName.startTime(pid)
+            let start: Date? = all.pbsd.pbi_start_tvsec > 0
+                ? Date(timeIntervalSince1970: Double(all.pbsd.pbi_start_tvsec) + Double(all.pbsd.pbi_start_tvusec) / 1_000_000)
+                : nil
             let cpu: Double
             if dtNs > 0, procMeta[pid]?.start == start, let p = prevProc[pid], t >= p {
                 cpu = Double(t - p) * timebase / dtNs * 100
             } else {
                 cpu = 0
             }
+            cpuMap[pid] = cpu
             let memMB = Double(ti.pti_resident_size) / 1_048_576
             let meta: (start: Date?, name: String, path: String, owner: ProcOwner)
             if let cached = procMeta[pid], cached.start == start {
                 meta = cached
             } else {
-                var nameBuf = [CChar](repeating: 0, count: 256)
-                proc_name(pid, &nameBuf, 256)
-                var name = String(cString: nameBuf)
+                var name = withUnsafeBytes(of: all.pbsd.pbi_name) { raw -> String in
+                    let bytes = raw.prefix { $0 != 0 }
+                    return String(decoding: bytes, as: UTF8.self)
+                }
+                if name.isEmpty {
+                    var nameBuf = [CChar](repeating: 0, count: 256)
+                    proc_name(pid, &nameBuf, 256)
+                    name = String(cString: nameBuf)
+                }
                 let path = PidPath.path(pid, refresh: true)
                 let owner = path.isEmpty
                     ? ProcOwner(name: name.isEmpty ? "pid \(pid)" : name, bundlePath: nil, kind: .system)
@@ -318,6 +361,7 @@ enum Readers {
         }
         if procMeta.count > 600 { procMeta = procMeta.filter { cur[$0.key] != nil } }
         prevProc = cur; prevProcTime = now
+        lastProcCPUBox.value = cpuMap
 
         let snap = growthTracker.record(samples: raws, at: nowDate)
         let top = dtNs > 0
@@ -350,6 +394,8 @@ final class SMC: @unchecked Sendable {
     }
     static let shared = SMC()
     private var conn: io_connect_t = 0
+    private let keyInfoLock = NSLock()
+    private var keyInfoCache: [UInt32: (size: UInt32, type: UInt32)] = [:]
     private(set) var cpuKeys: [String] = []; private(set) var gpuKeys: [String] = []
     private var enumerated = false
     init() {
@@ -366,10 +412,19 @@ final class SMC: @unchecked Sendable {
     }
     func read(_ k: String) -> (type: String, bytes: [UInt8])? {
         guard conn != 0 else { return nil }
-        var i = KeyData(); i.key = SMC.fourcc(k); i.data8 = 9
-        guard call(&i) else { return nil }
-        let size = i.info.size, type = i.info.type
-        var j = KeyData(); j.key = SMC.fourcc(k); j.info.size = size; j.data8 = 5
+        let code = SMC.fourcc(k)
+        let cached: (size: UInt32, type: UInt32)? = keyInfoLock.withLock { keyInfoCache[code] }
+        let size: UInt32
+        let type: UInt32
+        if let c = cached {
+            size = c.size; type = c.type
+        } else {
+            var i = KeyData(); i.key = code; i.data8 = 9
+            guard call(&i) else { return nil }
+            size = i.info.size; type = i.info.type
+            keyInfoLock.withLock { keyInfoCache[code] = (size, type) }
+        }
+        var j = KeyData(); j.key = code; j.info.size = size; j.data8 = 5
         guard call(&j), size <= 32 else { return nil }
         var b = j.bytes
         return (SMC.str(type), withUnsafeBytes(of: &b) { Array($0.prefix(Int(size))) })

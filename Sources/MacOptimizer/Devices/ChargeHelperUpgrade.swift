@@ -50,9 +50,18 @@ enum HelperCheck {
         case skipped(String)        // 未注册 / 读不到信息：不动
     }
 
+    /// 检测签名证书是否切换（例如从本地自签名迁移到正式 Developer ID），用于触发平滑重注册
+    static func certChanged(defaults: UserDefaults = .standard, current: String = ChargeConst.certLeaf) -> Bool {
+        guard let prev = defaults.string(forKey: "chargeHelperCertLeaf"), !prev.isEmpty else { return false }
+        return prev.caseInsensitiveCompare(current) != .orderedSame
+    }
+    static func recordCertLeaf(_ leaf: String = ChargeConst.certLeaf, defaults: UserDefaults = .standard) {
+        defaults.set(leaf, forKey: "chargeHelperCertLeaf")
+    }
+
     /// 核对并在需要时重新注册。同步执行，调用方放在后台队列。
     /// 重新注册时旧助手收到 SIGTERM 会先恢复正常充电再退出；设置存在 /Library/Application Support，新助手启动后自动读取。
-    static func run(probe: HelperProbe, control: HelperControl, wait: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) -> Outcome {
+    static func run(probe: HelperProbe, control: HelperControl, forceReregister: Bool = false, wait: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) -> Outcome {
         guard control.status == .enabled else {
             return control.status == .requiresApproval ? .needsApproval : .skipped("充电助手未安装")
         }
@@ -64,7 +73,11 @@ enum HelperCheck {
             first = judge(probe.runningHelpers(), installed: probe.bundledInstalled())
         }
         switch first {
-        case .current: return control.ping() ? .ok : .failed("充电助手在运行但没有响应")
+        case .current:
+            if !forceReregister {
+                return control.ping() ? .ok : .failed("充电助手在运行但没有响应")
+            }
+            if control.ping() { return .ok }
         case .unknown(let why): return .skipped(why)
         case .stale, .notRunning: break
         }

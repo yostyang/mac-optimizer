@@ -157,12 +157,31 @@ enum CmdIndex {
         out += SplitController.commands(q)
         out += WorkController.shared.commandItems(q)
         out += WorkSceneStore.shared.commandItems(q)
+        #if ENABLE_SPLIT_NET
         if matches(q, "分流 优化 国内直连 海外加速 split-net hosts 阿里DNS") {
             out.append(CmdItem(id: "action.splitnet", kind: .action, title: "国内直连与海外加速（分流优化）",
                                subtitle: "一键配置国内直连路由、阿里 DNS 与防污染 Hosts",
                                symbol: "bolt.shield",
                                actions: [CmdAction(title: "打开分流优化", hint: "↵", run: {
                                    Nav.shared.netTab = 3; open(.network)
+                               })]))
+        }
+        #endif
+        if matches(q, "战报 分享 截图 卡片 report share") {
+            out.append(CmdItem(id: "action.shareReport", kind: .action, title: L.text("生成优化战报图（复制到剪贴板）", "Copy Optimization Report Card"),
+                               subtitle: L.text("渲染真实释放内存与健康分卡片，一键粘贴分享", "Render shareable dark card to clipboard"),
+                               symbol: "photo.on.rectangle.angled",
+                               actions: [CmdAction(title: L.text("复制战报图", "Copy Card"), hint: "↵", run: {
+                                   _ = ReportCardRenderer.copyToPasteboard(OptimizationReport.fromStats())
+                               })]))
+        }
+        if matches(q, "激活 授权 许可证 pro license upgrade 购买") {
+            out.append(CmdItem(id: "action.license", kind: .action, title: L.text("Pro 授权与激活", "Pro License & Upgrade"),
+                               subtitle: L.text("输入单品 / 全家桶激活码或查看 Pro 权益对比", "Activate single-app or Yost Suite key"),
+                               symbol: "key.fill",
+                               actions: [CmdAction(title: L.text("打开授权窗口", "Open License"), hint: "↵", run: {
+                                   UIState.shared.openMain()
+                                   LicenseManager.shared.openPaywall()
                                })]))
         }
         if matches(q, "设置 快捷键 全局 热键") {
@@ -174,8 +193,19 @@ enum CmdIndex {
 
     static func processes(_ q: String) -> [CmdItem] {
         let key = q.lowercased()
-        return ProcScan.all().filter { $0.name.lowercased().contains(key) && $0.pid != getpid() }
-            .sorted { $0.memMB > $1.memMB }.prefix(12).map { p in
+        let me = getpid()
+        let snapMatches = Monitor.shared.s.procSnap.processes
+            .filter { $0.name.lowercased().contains(key) && $0.id != me }
+            .map { (pid: $0.id, name: $0.name, memMB: $0.memMB) }
+        let matched: [(pid: Int32, name: String, memMB: Double)]
+        if !snapMatches.isEmpty {
+            matched = snapMatches
+        } else {
+            matched = ProcScan.all()
+                .filter { $0.name.lowercased().contains(key) && $0.pid != me }
+                .map { (pid: $0.pid, name: $0.name, memMB: $0.memMB) }
+        }
+        return matched.sorted { $0.memMB > $1.memMB }.prefix(12).map { p in
                 let fix = ProcActions.fix(for: ProcInfo(id: p.pid, name: p.name, cpu: 0, memMB: p.memMB))
                 var acts: [CmdAction] = []
                 if let t = fix.title {
@@ -628,13 +658,16 @@ struct SettingsPage: View {
     @ObservedObject var sidebar = SidebarStore.shared
     @ObservedObject var rules = DiagnosticRulesStore.shared
     @State private var newIgnoreApp = ""
+    @State private var showNotices = false
+    @State private var reportCopied = false
 
     var body: some View {
         // 2.17：快捷键行增加后页面加高，按规范改为「摘要不滚动、详情局部滚动」
         PageScaffold(padding: 20) {
-            PageHeader(title: "设置", sub: "全局快捷键、菜单栏、启动与诊断规则")
+            PageHeader(title: L.text("设置", "Settings"), sub: L.text("全局快捷键、菜单栏、启动、授权与关于", "Hotkeys, menu bar, startup, license & about"))
         } details: {
             VStack(alignment: .leading, spacing: 14) {
+                SettingsLicenseSection()
                 InsetGroup(title: "全局快捷键", sub: "系统级热键，无需辅助功能权限，任意界面随时唤起。") {
                     let _ = hkTick
                     ForEach(Array(HotKeySlot.allCases.enumerated()), id: \.element) { idx, slot in
@@ -688,7 +721,7 @@ struct SettingsPage: View {
                 }
                 diagnosticRulesEditor
                 sidebarEditor
-                InsetGroup(title: "关于") {
+                InsetGroup(title: L.text("关于与合规", "About & Notices"), sub: L.text("专为 AI IDE 与 4K 外接屏打造——不重启也能告别卡顿", "Fix Mac lag under AI IDEs & 4K monitors — without restarting.")) {
                     SettingRow(symbol: "info.circle", tint: accent, title: "Mac 一键优化 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")", sub: "纯本地运行，不上传任何数据") {
                         Button("介绍页") { NSWorkspace.shared.open(URL(string: "https://yostyang.github.io/mac-optimizer/")!) }
                             .buttonStyle(PillButton(filled: false))
@@ -697,6 +730,31 @@ struct SettingsPage: View {
                     SettingRow(symbol: "arrow.down.circle", tint: good, title: "检查更新", sub: "到 GitHub Releases 下载最新版") {
                         Button("打开发布页") { NSWorkspace.shared.open(URL(string: "https://github.com/yostyang/mac-optimizer/releases/latest")!) }
                             .buttonStyle(PillButton(filled: false))
+                    }
+                    Hairline().padding(.leading, 38)
+                    SettingRow(symbol: "lock.shield", tint: good,
+                               title: L.text("隐私与零遥测承诺", "Privacy & Zero Telemetry"),
+                               sub: L.text("纯原生 Swift / AppKit 本地运行，无第三方分析 SDK，仅在手动激活授权时校验", "100% native Swift/AppKit. No analytics SDKs. Network is only used for license activation.")) {
+                        Button(L.text("第三方致谢", "Notices")) { showNotices = true }
+                            .buttonStyle(PillButton(filled: false))
+                            .accessibilityIdentifier("set.about.notices")
+                    }
+                    Hairline().padding(.leading, 38)
+                    SettingRow(symbol: "photo.on.rectangle.angled", tint: DS.metric.memory,
+                               title: L.text("优化战报图与欢迎卡", "Report Card & Welcome"),
+                               sub: L.text("一键复制可分享的深色战报图，或重新打开 30 秒体检欢迎卡", "Copy a shareable dark report card or reopen the 30s welcome scan")) {
+                        HStack(spacing: 6) {
+                            Button(reportCopied ? L.text("已复制", "Copied") : L.text("复制战报图", "Copy Card")) {
+                                reportCopied = ReportCardRenderer.copyToPasteboard(OptimizationReport.fromStats())
+                            }
+                            .buttonStyle(PillButton(filled: false))
+                            .accessibilityIdentifier("set.about.shareReport")
+                            Button(L.text("欢迎卡", "Welcome")) {
+                                OnboardingStore.shared.reopen()
+                            }
+                            .buttonStyle(PillButton(filled: false))
+                            .accessibilityIdentifier("set.about.welcome")
+                        }
                     }
                 }
                 HStack(spacing: 8) {
@@ -707,6 +765,9 @@ struct SettingsPage: View {
                     Text("品牌紫取自 App 图标；渐变只留在健康分圆环").font(DS.cap()).foregroundColor(DS.text.secondary)
                 }.padding(.top, 2)
             }
+        }
+        .sheet(isPresented: $showNotices) {
+            ThirdPartyNoticesSheet()
         }
         .onDisappear { stop() }
     }
@@ -857,5 +918,41 @@ struct SettingsPage: View {
     func stop() {
         recordingSlot = nil
         if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+    }
+}
+
+struct ThirdPartyNoticesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    private var noticesText: String {
+        if let url = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt"),
+           let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
+            return text
+        }
+        return "Mac Optimizer is built with Apple native frameworks (SwiftUI, AppKit, IOKit, CryptoKit, Security, ServiceManagement) with zero third-party analytics or tracking SDKs."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(L.text("开源与第三方致谢", "Third-Party Notices")).font(DS.title(.semibold))
+                Spacer()
+                Button(L.text("关闭", "Close")) { dismiss() }
+                    .buttonStyle(PillButton(filled: false))
+                    .accessibilityIdentifier("notices.close")
+            }
+            ScrollView {
+                Text(noticesText)
+                    .font(DS.sub())
+                    .foregroundColor(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            .background(RoundedRectangle(cornerRadius: DS.r.card, style: .continuous).fill(DS.card))
+            .overlay(RoundedRectangle(cornerRadius: DS.r.card, style: .continuous).strokeBorder(DS.border, lineWidth: 1))
+        }
+        .padding(18)
+        .frame(width: 560, height: 400)
     }
 }

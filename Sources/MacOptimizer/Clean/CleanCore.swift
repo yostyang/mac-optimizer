@@ -1,5 +1,6 @@
 // 清理与卸载的路径校验、扫描和数据模型；不依赖界面与系统授权。
 import Foundation
+import Darwin
 
 struct CleanItem: Identifiable, Equatable {
     var id: String { path }
@@ -30,6 +31,20 @@ enum CleanLogic {
         let p = canonical(path), r = canonical(root)
         return p != r && p.hasPrefix(r == "/" ? r : r + "/")
     }
+    private static func isInsideCanonical(_ p: String, root r: String) -> Bool {
+        p != r && p.hasPrefix(r == "/" ? r : r + "/")
+    }
+    /// 预先归一化白名单路径，避免扫描数百目录时重复 resolvingSymlinksInPath
+    static func canonicalWhitelist(_ whitelist: [String]) -> [String] {
+        whitelist.map { canonical($0) }
+    }
+    static func isWhitelistedCanonical(_ path: String, canonicalWhitelist: [String]) -> Bool {
+        guard !canonicalWhitelist.isEmpty else { return false }
+        let p = canonical(path)
+        return canonicalWhitelist.contains { w in
+            p == w || isInsideCanonical(p, root: w) || isInsideCanonical(w, root: p)
+        }
+    }
     // 默认保护：系统、应用本身、用户文档类目录一律不出现在清理清单里
     static func isProtected(_ path: String) -> Bool {
         let h = home()
@@ -38,10 +53,11 @@ enum CleanLogic {
         return p == "/" || p == h || p == h + "/Library" || roots.contains { p == $0 || p.hasPrefix($0 + "/") }
     }
     static func isWhitelisted(_ path: String, whitelist: [String]) -> Bool {
+        guard !whitelist.isEmpty else { return false }
         let p = canonical(path)
         return whitelist.contains {
             let w = canonical($0)
-            return p == w || isInside(p, root: w) || isInside(w, root: p)
+            return p == w || isInsideCanonical(p, root: w) || isInsideCanonical(w, root: p)
         }
     }
     static func fmtSize(_ bytes: Int64) -> String {
@@ -61,49 +77,111 @@ enum CleanLogic {
         out += [h + "/Library/Application Support/\(base)", h + "/Library/Caches/\(base)", h + "/Library/Preferences/\(base).plist"]
         return Array(Set(out)).sorted()
     }
+
+    // MARK: - APFS 批量元数据扫描（getattrlistbulk，单次系统调用读取整批目录项+类型+大小）
+    private static func walkBulk(
+        root: String,
+        maxDepth: Int?,
+        isCancelled: () -> Bool,
+        onFile: (_ fullPath: String, _ size: Int64) -> Void
+    ) {
+        var st = stat()
+        guard lstat(root, &st) == 0 else { return }
+        if (st.st_mode & S_IFMT) == S_IFREG {
+            onFile(root, Int64(st.st_size))
+            return
+        }
+        guard (st.st_mode & S_IFMT) == S_IFDIR else { return }
+
+        var attrList = attrlist()
+        attrList.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+        attrList.commonattr = attrgroup_t(UInt32(ATTR_CMN_RETURNED_ATTRS) | UInt32(ATTR_CMN_NAME) | UInt32(ATTR_CMN_OBJTYPE))
+        attrList.fileattr = attrgroup_t(UInt32(ATTR_FILE_DATALENGTH))
+
+        let bufSize = 64 * 1024
+        let buf = UnsafeMutableRawPointer.allocate(byteCount: bufSize, alignment: 8)
+        defer { buf.deallocate() }
+
+        var stack: [(path: String, depth: Int)] = [(root, 1)]
+        var count = 0
+
+        while let (dir, depth) = stack.popLast() {
+            if isCancelled() || count >= maxFilesPerRoot { break }
+            if let limit = maxDepth, depth > limit { continue }
+            let fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            guard fd >= 0 else { continue }
+            defer { close(fd) }
+
+            let prefix = dir == "/" ? "/" : dir + "/"
+            while !isCancelled() && count < maxFilesPerRoot {
+                let n = Int(getattrlistbulk(fd, &attrList, buf, bufSize, 0))
+                if n <= 0 { break }
+                var entryPtr = buf
+                for _ in 0..<n {
+                    if isCancelled() || count >= maxFilesPerRoot { break }
+                    let entryLen = entryPtr.load(as: UInt32.self)
+                    defer { entryPtr = entryPtr.advanced(by: Int(entryLen)) }
+                    guard entryLen >= 24 else { continue }
+
+                    var field = entryPtr.advanced(by: MemoryLayout<UInt32>.size)
+                    let returned = field.load(as: attribute_set_t.self)
+                    field = field.advanced(by: MemoryLayout<attribute_set_t>.size)
+
+                    var name = ""
+                    if (returned.commonattr & attrgroup_t(ATTR_CMN_NAME)) != 0 {
+                        let ref = field.load(as: attrreference_t.self)
+                        let namePtr = field.advanced(by: Int(ref.attr_dataoffset)).assumingMemoryBound(to: CChar.self)
+                        name = String(cString: namePtr)
+                        field = field.advanced(by: MemoryLayout<attrreference_t>.size)
+                    }
+                    var objType: UInt32 = 0
+                    if (returned.commonattr & attrgroup_t(ATTR_CMN_OBJTYPE)) != 0 {
+                        objType = field.load(as: UInt32.self)
+                        field = field.advanced(by: MemoryLayout<UInt32>.size)
+                    }
+                    var fileSize: Int64 = 0
+                    if (returned.fileattr & attrgroup_t(ATTR_FILE_DATALENGTH)) != 0 {
+                        fileSize = field.loadUnaligned(as: Int64.self)
+                    }
+                    guard !name.isEmpty, name != ".", name != ".." else { continue }
+                    let full = prefix + name
+                    if objType == VDIR.rawValue {
+                        if maxDepth == nil || depth < (maxDepth ?? 0) {
+                            stack.append((full, depth + 1))
+                        }
+                    } else if objType == VREG.rawValue {
+                        count += 1
+                        onFile(full, fileSize)
+                    }
+                }
+            }
+        }
+    }
+
     // 扫描单个根目录：只算该目录下文件大小，限深度、限文件数、可取消（isCancelled 闭包）
     static func scanRoot(_ root: String, category: String, isCancelled: () -> Bool) -> [CleanItem] {
         var items: [CleanItem] = []
-        var count = 0
-        let fm = FileManager.default
-        guard let en = fm.enumerator(atPath: root) else { return [] }
-        for case let rel as String in en {
-            if isCancelled() || count >= maxFilesPerRoot { break }
-            let depth = rel.components(separatedBy: "/").count
-            if depth > maxDepth { en.skipDescendants(); continue }
-            let full = (root as NSString).appendingPathComponent(rel)
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: full, isDirectory: &isDir), !isDir.boolValue else { continue }
-            let size = (try? fm.attributesOfItem(atPath: full)[.size] as? Int64) ?? 0
-            count += 1
+        items.reserveCapacity(128)
+        walkBulk(root: root, maxDepth: maxDepth, isCancelled: isCancelled) { full, size in
             items.append(CleanItem(category: category, path: full, size: size))
         }
         return items
     }
     static func scanDirSize(_ path: String, isCancelled: () -> Bool = { false }) -> Int64 {
-        var total: Int64 = 0
-        var count = 0
-        let fm = FileManager.default
         guard !isCancelled() else { return 0 }
-        var rootIsDir: ObjCBool = false
-        guard fm.fileExists(atPath: path, isDirectory: &rootIsDir) else { return 0 }
-        if !rootIsDir.boolValue { return (try? fm.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0 }
-        guard let en = fm.enumerator(atPath: path) else { return 0 }
-        for case let rel as String in en {
-            if isCancelled() || count >= maxFilesPerRoot { break }
-            let full = (path as NSString).appendingPathComponent(rel)
-            var isDir: ObjCBool = false
-            if fm.fileExists(atPath: full, isDirectory: &isDir), !isDir.boolValue {
-                total += (try? fm.attributesOfItem(atPath: full)[.size] as? Int64) ?? 0
-                count += 1
-            }
+        var total: Int64 = 0
+        walkBulk(root: path, maxDepth: nil, isCancelled: isCancelled) { _, size in
+            total += size
         }
         return total
     }
     // 空间分析：只扫指定根、限深度、限数量，按大小倒序
     static func largeFiles(root: String, minSize: Int64, maxCount: Int, isCancelled: () -> Bool) -> [CleanItem] {
-        let all = scanRoot(root, category: "大文件", isCancelled: isCancelled)
-        return all.filter { $0.size >= minSize }.sorted { $0.size > $1.size }.prefix(maxCount).map { $0 }
+        var items: [CleanItem] = []
+        walkBulk(root: root, maxDepth: maxDepth, isCancelled: isCancelled) { full, size in
+            if size >= minSize { items.append(CleanItem(category: "大文件", path: full, size: size)) }
+        }
+        return items.sorted { $0.size > $1.size }.prefix(maxCount).map { $0 }
     }
 }
 

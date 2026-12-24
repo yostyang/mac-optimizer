@@ -1,0 +1,35 @@
+THIRD-PARTY NOTICES AND COMPLIANCE STATEMENT
+============================================
+
+Mac Optimizer (Mac 一键优化)
+Copyright (c) Yost Yang. All rights reserved.
+
+1. Core Application & Dependencies
+----------------------------------
+Mac Optimizer is built with native Swift, SwiftUI, AppKit, IOKit, CoreGraphics,
+and macOS system frameworks with zero third-party telemetry, analytics, or
+closed-source runtime SDKs.
+
+2. Optional Community Build Feature: split-net (Disabled by Default)
+--------------------------------------------------------------------
+Commercial release builds are compiled with ENABLE_SPLIT_NET=0 by default and
+do NOT bundle Resources/split-net/ or any third-party routing/hosts datasets.
+
+When built locally for personal/community use with ENABLE_SPLIT_NET=1:
+- Recommended: Generate Resources/split-net/data/cn-ipv4.txt directly from
+  official APNIC public delegation statistics using:
+    python3 scripts/generate-cn-ipv4-apnic.py
+  Source: https://ftp.apnic.net/stats/apnic/delegated-apnic-latest (public
+  registry delegation data).
+- Legacy notice: If a custom build uses route data derived from
+  misakaio/chnroutes2 (https://github.com/misakaio/chnroutes2), that dataset is
+  licensed under Creative Commons Attribution-ShareAlike 4.0 International
+  (CC-BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/).
+
+3. System & Hardware References
+-------------------------------
+- macOS SMC / IOKit / CoreGraphics / DDC/CI interfaces are accessed through
+  standard macOS system libraries solely for local hardware monitoring and
+  user-requested device control.
+- Zero user data, metrics, or crash telemetry are transmitted to external
+  servers.

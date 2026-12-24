@@ -57,12 +57,34 @@ enum LoginItems {
 }
 
 enum Sys {
+    /// 零子进程枚举当前可见进程（libproc PROC_PIDTASKALLINFO 替代 /bin/ps，快 50x-100x）
     static func procs() -> [Proc] {
-        ProcessRunner.run("/bin/ps", ["-Axo", "pid=,pcpu=,rss=,comm="]).out.split(separator: "\n").compactMap { line in
-            let parts = line.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
-            guard parts.count == 4, let pid = Int32(parts[0]), let c = Double(parts[1]), let r = Double(parts[2]) else { return nil }
-            return Proc(pid: pid, cpu: c, rss: r, comm: String(parts[3]))
+        let n = proc_listallpids(nil, 0)
+        guard n > 0 else { return [] }
+        var pids = [Int32](repeating: 0, count: Int(n) + 64)
+        let got = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.size))
+        let allSize = Int32(MemoryLayout<proc_taskallinfo>.size)
+        var out: [Proc] = []
+        out.reserveCapacity(Int(max(0, got)))
+        let cpuByPid: [Int32: Double] = Readers.cachedProcCPU()
+        for pid in pids.prefix(Int(max(0, got))) where pid > 0 {
+            var all = proc_taskallinfo()
+            guard proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &all, allSize) == allSize else { continue }
+            let path = PidPath.path(pid)
+            let comm: String
+            if !path.isEmpty {
+                comm = path
+            } else {
+                let bsdName = withUnsafeBytes(of: all.pbsd.pbi_name) { raw -> String in
+                    let ptr = raw.bindMemory(to: CChar.self)
+                    return ptr.first == 0 ? "" : String(cString: ptr.baseAddress!)
+                }
+                comm = bsdName.isEmpty ? "pid \(pid)" : bsdName
+            }
+            let rssKiB = Double(all.ptinfo.pti_resident_size) / 1024.0
+            out.append(Proc(pid: pid, cpu: cpuByPid[pid] ?? 0, rss: rssKiB, comm: comm))
         }
+        return out
     }
     static func cpu(_ names: [String], _ ps: [Proc]) -> Double { ps.filter { names.contains($0.name) }.reduce(0) { $0 + $1.cpu } }
     static func appUsage(_ ps: [Proc]) -> [AppUse] {
@@ -117,10 +139,8 @@ final class Model: ObservableObject {
             let ps = Sys.procs()
             let apps = Sys.appUsage(ps)
             var iss: [Issue] = []; var pen = 0
-            let loadStr = ProcessRunner.run("/usr/sbin/sysctl", ["-n", "vm.loadavg"]).out
-                .split(separator: " ").dropFirst().first.map(String.init) ?? "0"
-            let load = Double(loadStr) ?? 0
-            let memFree = Sys.memoryFreePercentage(ProcessRunner.run("/usr/bin/memory_pressure", []).out) ?? 100
+            let load = Readers.loadAvg().first ?? 0
+            let memFree = Readers.memoryFreePercent()
             let days = Int(ProcessInfo.processInfo.systemUptime / 86400)
             let cores = Double(ProcessInfo.processInfo.activeProcessorCount)
 
@@ -668,9 +688,12 @@ enum Layout {
 @MainActor final class Nav: ObservableObject { static let shared = Nav(); @Published var sel: Page = .overview; @Published var netTab = 0; var inspectAppID: String? }
 struct RootView: View {
     @StateObject private var m = Model()
-    @ObservedObject var mon: Monitor
+    // 不在顶层 RootView 订阅 Monitor，避免每 2 秒触发非监控页整棵 SwiftUI 树失效
+    let mon: Monitor
     @ObservedObject var nav: Nav
     @ObservedObject var shell: Shell
+    @ObservedObject var license = LicenseManager.shared
+    @ObservedObject var onboarding = OnboardingStore.shared
     private let env: AppEnvironment
 
     init(env: AppEnvironment = .live) {
@@ -701,7 +724,25 @@ struct RootView: View {
         .overlay(alignment: .bottom) { ToastHost() }
         .overlay { if shell.actionsFor != nil { ActionPanel() } }
         .background(KeyRouter())
-        .onAppear { shell.model = m }
+        .onAppear {
+            shell.model = m
+            onboarding.checkOnLaunch()
+            Task { await license.validateIfNeeded() }
+        }
+        .sheet(isPresented: $license.showPaywall) {
+            ProPaywallView { license.showPaywall = false }
+        }
+        .sheet(isPresented: $onboarding.shouldShow) {
+            FirstRunWelcomeSheet(
+                onGoClean: {
+                    nav.sel = .clean
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { CleanStore.shared.scan() }
+                },
+                onGoScenes: {
+                    nav.sel = .overview
+                }
+            )
+        }
         .frame(minWidth: Layout.minSize.width, maxWidth: .infinity, minHeight: Layout.minSize.height, maxHeight: .infinity)
         .ignoresSafeArea()
     }

@@ -11,6 +11,8 @@ enum V229Tests {
 
     private static func profileTests() {
         let root = SplitNetService.bundleRoot()
+        #if ENABLE_SPLIT_NET
+        MOTests.check(SplitNetFeature.isEnabled, "ENABLE_SPLIT_NET=1 时功能开关开启")
         MOTests.check(root != nil, "已打包 split-net 资源目录", root?.path ?? "nil")
         if let root {
             let profURL = root.appendingPathComponent("config/profile.json")
@@ -25,6 +27,10 @@ enum V229Tests {
             let exists = FileManager.default.fileExists(atPath: prefixURL.path)
             MOTests.check(exists, "包含国内 IPv4 网段表 cn-ipv4.txt")
         }
+        #else
+        MOTests.check(!SplitNetFeature.isEnabled, "商业默认构建（ENABLE_SPLIT_NET=0）关闭 split-net 开关")
+        MOTests.check(root == nil, "商业默认构建不加载 split-net 资源目录", root?.path ?? "nil")
+        #endif
     }
 
     private static func parseTests() {
@@ -73,7 +79,11 @@ enum V229Tests {
         MOTests.check(escaped == "a\\\"b\\\\c", "AppleScript 字符串转义正确")
 
         let items = CmdIndex.actions("分流")
+        #if ENABLE_SPLIT_NET
         MOTests.check(items.contains { $0.id == "action.splitnet" }, "全局命令搜索命中「国内直连与海外加速」")
+        #else
+        MOTests.check(!items.contains { $0.id == "action.splitnet" }, "商业默认构建全局命令搜索隐藏「分流优化」")
+        #endif
 
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("mo-splitnet-\(getpid())")
         try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)

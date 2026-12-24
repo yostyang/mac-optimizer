@@ -31,7 +31,8 @@ trap 'exit 143' TERM
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $V" -c "Set :CFBundleVersion $B" Info.plist
 ./test.sh || { echo "❌ 测试没通过，停止发布"; exit 1; }
 # test.sh 验证的是带测试代码的包；发布前重新出发布包（不含测试入口与替换口），再核对助手与安装
-./build.sh
+# 若环境变量设置了 DEVELOPER_ID / NOTARY_PROFILE，build.sh 将自动使用正式签名并执行 Apple 公证与装订
+DEVELOPER_ID="${DEVELOPER_ID:-}" NOTARY_PROFILE="${NOTARY_PROFILE:-}" ./build.sh
 osascript -e 'quit app "Mac一键优化"' || true
 for i in $(seq 1 20); do pgrep -x MacOptimizer >/dev/null || break; sleep 0.5; done
 pgrep -x MacOptimizer >/dev/null && { echo "Mac一键优化没有正常退出，停止发布"; exit 1; }
@@ -59,7 +60,12 @@ fi
 git push -q origin "HEAD:$BR"
 SHA=$(git rev-parse HEAD)
 SUMMARY=$(cat build-test/summary.txt)
-"$GH" release create "v$V" "/tmp/Mac-Optimizer-$V.dmg" --repo yostyang/mac-optimizer --title "Mac一键优化 $V" --target "$SHA" --notes "$NOTES
+NOTARY_NOTE=""
+if [ -n "${DEVELOPER_ID:-}" ] && [ -n "${NOTARY_PROFILE:-}" ]; then
+  NOTARY_NOTE="\n\n签名状态：已使用 Developer ID 签名并通过 Apple 公证（Notarized）。"
+fi
+shasum -a 256 "/tmp/Mac-Optimizer-$V.dmg" > "/tmp/Mac-Optimizer-$V.sha256"
+"$GH" release create "v$V" "/tmp/Mac-Optimizer-$V.dmg" "/tmp/Mac-Optimizer-$V.sha256" --repo yostyang/mac-optimizer --title "Mac一键优化 $V" --target "$SHA" --notes "$NOTES${NOTARY_NOTE}
 
 ---
 自动化测试（发布前通过）：

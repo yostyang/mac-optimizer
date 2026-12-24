@@ -78,9 +78,10 @@ final class ChargeClient: ObservableObject {
         guard helperControl.status != .notRegistered, helperControl.status != .notFound else {
             UserDefaults.standard.set(build, forKey: Self.buildKey); completion?(true); return
         }
+        let certChanged = HelperCheck.certChanged()
         upgrade = .checking
         DispatchQueue.global(qos: .utility).async {
-            let outcome = HelperCheck.run(probe: probeBox.value, control: controlBox.value)
+            let outcome = HelperCheck.run(probe: probeBox.value, control: controlBox.value, forceReregister: certChanged)
             onMainActor {
                 switch outcome {
                 case .ok, .skipped: self.upgrade = .none
@@ -89,7 +90,10 @@ final class ChargeClient: ObservableObject {
                 case .failed(let m): self.upgrade = .failed(m)
                 }
                 let ok = outcome == .ok || outcome == .repaired
-                if ok { UserDefaults.standard.set(build, forKey: Self.buildKey) }
+                if ok {
+                    UserDefaults.standard.set(build, forKey: Self.buildKey)
+                    HelperCheck.recordCertLeaf()
+                }
                 self.drop(); self.refresh(); completion?(ok)
             }
         }

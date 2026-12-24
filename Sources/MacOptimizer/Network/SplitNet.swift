@@ -107,6 +107,14 @@ struct SplitNetStatus: Equatable, Sendable {
     }
 }
 
+enum SplitNetFeature {
+    #if ENABLE_SPLIT_NET
+    static let isEnabled = true
+    #else
+    static let isEnabled = false
+    #endif
+}
+
 enum SplitNetService {
     static let plistPath = "/Library/LaunchDaemons/local.split-net.plist"
     static let hostsPath = "/etc/hosts"
@@ -114,8 +122,9 @@ enum SplitNetService {
     static let logPath = "/Library/Logs/split-net.log"
     static let testIP = "223.5.5.5"
 
-    /// 定位打包在 App Resources 或源码目录下的 split-net 根目录
+    /// 定位打包在 App Resources 或源码目录下的 split-net 根目录（商业默认构建关闭时始终返回 nil）
     static func bundleRoot() -> URL? {
+        #if ENABLE_SPLIT_NET
         let fm = FileManager.default
         if let res = Bundle.main.resourceURL {
             let bundled = res.appendingPathComponent("split-net")
@@ -128,6 +137,9 @@ enum SplitNetService {
             return dev
         }
         return nil
+        #else
+        return nil
+        #endif
     }
 
     static var userProfileURL: URL {
@@ -518,7 +530,7 @@ struct SplitNetTab: View {
 
             if let prof = store.profile {
                 InsetGroup(title: "内置优化规则（v\(prof.version) · \(prof.updated)）",
-                           sub: "首次应用自动备份 /etc/hosts 与原 DNS 至 /usr/local/var/split-net/backups" + (st.backupCount > 0 ? "（当前已有 \(st.backupCount) 份备份）" : "") + "；国内 IPv4 列表含 \(st.prefixCount > 0 ? "\(st.prefixCount)" : "4000+") 条网段（来源 chnroutes2）。") {
+                           sub: "首次应用自动备份 /etc/hosts 与原 DNS 至 /usr/local/var/split-net/backups" + (st.backupCount > 0 ? "（当前已有 \(st.backupCount) 份备份）" : "") + "；国内 IPv4 列表含 \(st.prefixCount > 0 ? "\(st.prefixCount)" : "4000+") 条网段（支持由 APNIC 公开数据构建生成）。") {
                     ForEach(Array(prof.hosts_groups.enumerated()), id: \.element.id) { idx, group in
                         if idx > 0 { Hairline().padding(.leading, 38) }
                         SettingRow(symbol: "globe", tint: accent,

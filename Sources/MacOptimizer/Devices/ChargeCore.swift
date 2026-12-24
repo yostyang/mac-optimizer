@@ -6,7 +6,7 @@ enum ChargeConst {
     static let label = "com.yost.macoptimizer.chargehelper"
     static let plistName = "com.yost.macoptimizer.chargehelper.plist"
     static let appID = "com.yost.macoptimizer"
-    static let certLeaf = "f84b9654f42df2c8bfdd75f7eaf123a7525d060c"   // 固定自签名证书 SHA-1
+    static let certLeaf = BuildSigning.certLeafSHA1   // 编译期注入：开发走本地自签名，发布走 Developer ID SHA-1
     static var clientRequirement: String { "identifier \"\(appID)\" and certificate leaf = H\"\(certLeaf)\"" }
     static let limitRange = 50...100, sailRange = 0...10
     static let hardFloor = 20          // 低于这个电量无条件恢复供电和充电

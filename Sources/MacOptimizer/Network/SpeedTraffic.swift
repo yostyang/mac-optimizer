@@ -5,6 +5,7 @@
 import SwiftUI
 import AppKit
 import Foundation
+import CoreWLAN
 
 // MARK: - 纯计算（可单元测试，不依赖网络和硬件）
 enum SpeedCalc {
@@ -164,8 +165,16 @@ final class NetInfo: ObservableObject {
         guard !running else { return }
         running = true
         DispatchQueue.global().async {
-            let a = NetInfoParse.airport(ProcessRunner.run("/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport", ["-I"]).out)
-            let wifi = a.ssid.isEmpty ? "未连接 Wi-Fi 或读不到" : "\(a.ssid) · 信号 \(a.rssi) dBm · 信道 \(a.channel) · 速率 \(a.tx) Mbps"
+            let wifi: String
+            if let iface = CWWiFiClient.shared().interface(), iface.powerOn(), iface.rssiValue() != 0 {
+                let ssid = iface.ssid() ?? "Wi-Fi"
+                let rssi = iface.rssiValue()
+                let ch = iface.wlanChannel().map { "\($0.channelNumber)" } ?? "—"
+                let tx = Int(iface.transmitRate().rounded())
+                wifi = "\(ssid) · 信号 \(rssi) dBm · 信道 \(ch) · 速率 \(tx) Mbps"
+            } else {
+                wifi = "未连接 Wi-Fi 或读不到"
+            }
             let ipBox = LockedBox("不可读")
             let chatBox = LockedBox("连不上")
             let g = DispatchGroup()

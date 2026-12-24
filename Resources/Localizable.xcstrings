@@ -1,0 +1,48 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "app.title": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Mac 一键优化" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Mac Optimizer" } }
+      }
+    },
+    "app.tagline": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "不重启解决 AI IDE 与 4K 外接屏卡顿" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Fix Mac lag under AI IDEs & 4K monitors — without restarting." } }
+      }
+    },
+    "about.privacy": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "纯本地运行，零遥测，不上传任何用户数据" } },
+        "en": { "stringUnit": { "state": "translated", "value": "100% local execution, zero telemetry, no data uploaded." } }
+      }
+    },
+    "about.notices": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "开源与第三方致谢" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Open-Source & Third-Party Notices" } }
+      }
+    },
+    "license.activate": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "激活" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Activate" } }
+      }
+    },
+    "license.upgrade": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "解锁 Pro / 全家桶" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Unlock Pro / Yost Suite" } }
+      }
+    },
+    "report.share": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "生成战报图（复制到剪贴板）" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Copy Shareable Report Card" } }
+      }
+    }
+  },
+  "version": "1.0"
+}

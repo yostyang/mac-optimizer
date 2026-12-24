@@ -28,8 +28,22 @@ struct CleanFooter: View {
                 }
             }
             Spacer(minLength: 8)
+            if !store.note.isEmpty && !store.trashing && !store.records.isEmpty {
+                Button {
+                    let recent = store.records.suffix(12)
+                    let totalBytes = recent.reduce(Int64(0)) { $0 + $1.size }
+                    let report = OptimizationReport.fromCleanup(freedBytes: totalBytes, itemCount: recent.count)
+                    _ = ReportCardRenderer.copyToPasteboard(report)
+                } label: {
+                    Label(L.text("生成战报图", "Copy Report"), systemImage: "photo.on.rectangle.angled")
+                }
+                .buttonStyle(PillButton(filled: false))
+                .accessibilityIdentifier("clean.shareReport")
+            }
             if store.trashing { ProgressView().controlSize(.small) }
-            Button(CleanSummary.button(selected: picked.count, failures: store.failures.count, trashing: store.trashing)) { showConfirm = true }
+            Button(CleanSummary.button(selected: picked.count, failures: store.failures.count, trashing: store.trashing)) {
+                LicenseManager.shared.requirePro(.deepCleanAndUninstall) { showConfirm = true }
+            }
                 .buttonStyle(PillButton()).disabled(picked.isEmpty || store.trashing || store.scanning).accessibilityIdentifier("clean.trash")
                 .alert("移到废纸篓？", isPresented: $showConfirm) {
                     Button("移到废纸篓", role: .destructive) { store.trashSelected() }

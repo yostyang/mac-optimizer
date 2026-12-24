@@ -73,48 +73,67 @@ final class CleanStore: ObservableObject {
         let cancelFlag = self.cancelFlag
         DispatchQueue.global(qos: .userInitiated).async {
             let h = NSHomeDirectory()
+            let canonicalWL = CleanLogic.canonicalWhitelist(whitelist)
             let roots: [(String, String)] = [
                 (h + "/Library/Caches", "缓存"),
                 (h + "/Library/Logs", "日志"),
-                (h + "/Library/Caches/com.apple.Safari", "缓存"),
             ]
-            var found: [CleanItem] = []
+            var dirTargets: [(path: String, cat: String)] = []
+            let fm = FileManager.default
             for (root, cat) in roots {
                 if cancelFlag.value { break }
-                // 只汇总目录级条目，不把缓存里几万个小文件全列出来：目录大小用 scanDirSize 算
                 var isDir: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: root, isDirectory: &isDir), isDir.boolValue else { continue }
-                let subs = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+                guard fm.fileExists(atPath: root, isDirectory: &isDir), isDir.boolValue else { continue }
+                let subs = (try? fm.contentsOfDirectory(atPath: root)) ?? []
                 for sub in subs.prefix(200) {
                     if cancelFlag.value { break }
                     let full = (root as NSString).appendingPathComponent(sub)
-                    if CleanLogic.isProtected(full) || CleanLogic.isWhitelisted(full, whitelist: whitelist) { continue }
-                    let size = CleanLogic.scanDirSize(full, isCancelled: { cancelFlag.value })
-                    if size > 0 { found.append(CleanItem(category: cat, path: full, size: size)) }
-                }
-            }
-            // 安装包与开发构建产物：只看下载目录和已知 DerivedData，不扫全盘
-            let dl = h + "/Downloads"
-            if !cancelFlag.value, let subs = try? FileManager.default.contentsOfDirectory(atPath: dl) {
-                for sub in subs where sub.hasSuffix(".dmg") || sub.hasSuffix(".pkg") {
-                    if cancelFlag.value { break }
-                    let full = (dl as NSString).appendingPathComponent(sub)
-                    let size = (try? FileManager.default.attributesOfItem(atPath: full)[.size] as? Int64) ?? 0
-                    if size > 0 && !CleanLogic.isWhitelisted(full, whitelist: whitelist) {
-                        found.append(CleanItem(category: "安装包", path: full, size: size))
-                    }
+                    if CleanLogic.isProtected(full) || CleanLogic.isWhitelistedCanonical(full, canonicalWhitelist: canonicalWL) { continue }
+                    dirTargets.append((full, cat))
                 }
             }
             let dd = h + "/Library/Developer/Xcode/DerivedData"
-            if !cancelFlag.value, let subs = try? FileManager.default.contentsOfDirectory(atPath: dd) {
+            if !cancelFlag.value, let subs = try? fm.contentsOfDirectory(atPath: dd) {
                 for sub in subs {
                     if cancelFlag.value { break }
                     let full = (dd as NSString).appendingPathComponent(sub)
-                    if CleanLogic.isProtected(full) || CleanLogic.isWhitelisted(full, whitelist: whitelist) { continue }
-                    let size = CleanLogic.scanDirSize(full, isCancelled: { cancelFlag.value })
-                    if size > 0 { found.append(CleanItem(category: "开发构建产物", path: full, size: size)) }
+                    if CleanLogic.isProtected(full) || CleanLogic.isWhitelistedCanonical(full, canonicalWhitelist: canonicalWL) { continue }
+                    dirTargets.append((full, "开发构建产物"))
                 }
             }
+            // 并发统计目录体积（限 6 路并发，避免过度竞争 NVMe 队列）
+            let foundBox = LockedBox<[CleanItem]>([])
+            let targets = dirTargets
+            if !targets.isEmpty && !cancelFlag.value {
+                let workers = min(6, targets.count)
+                let nextIdx = LockedBox(0)
+                DispatchQueue.concurrentPerform(iterations: workers) { _ in
+                    var local: [CleanItem] = []
+                    while !cancelFlag.value {
+                        let i = nextIdx.withLock { v -> Int in let cur = v; v += 1; return cur }
+                        guard i < targets.count else { break }
+                        let (full, cat) = targets[i]
+                        let size = CleanLogic.scanDirSize(full, isCancelled: { cancelFlag.value })
+                        if size > 0 { local.append(CleanItem(category: cat, path: full, size: size)) }
+                    }
+                    if !local.isEmpty { foundBox.withLock { $0.append(contentsOf: local) } }
+                }
+            }
+            // 安装包：只看下载目录中的 dmg/pkg，不扫全盘
+            let dl = h + "/Downloads"
+            if !cancelFlag.value, let subs = try? fm.contentsOfDirectory(atPath: dl) {
+                var pkgs: [CleanItem] = []
+                for sub in subs where sub.hasSuffix(".dmg") || sub.hasSuffix(".pkg") {
+                    if cancelFlag.value { break }
+                    let full = (dl as NSString).appendingPathComponent(sub)
+                    let size = (try? fm.attributesOfItem(atPath: full)[.size] as? Int64) ?? 0
+                    if size > 0 && !CleanLogic.isWhitelistedCanonical(full, canonicalWhitelist: canonicalWL) {
+                        pkgs.append(CleanItem(category: "安装包", path: full, size: size))
+                    }
+                }
+                if !pkgs.isEmpty { foundBox.withLock { $0.append(contentsOf: pkgs) } }
+            }
+            var found = foundBox.value
             found.sort { $0.size > $1.size }
             let result = found
             onMainActor { self.items = result; self.scanning = false; self.note = result.isEmpty ? "没有扫到可清理项" : "已扫到 \(result.count) 项，勾选后点“移到废纸篓”才会动" }
@@ -208,25 +227,26 @@ struct CleanPage: View {
                     StateLine(kind: .failed, text: store.saveError, actions: [.retry { store.saveMeta() }], id: "clean.save.error")
                 }
                 InsetGroup(title: "清理清单", sub: store.items.isEmpty ? "" : "共 \(store.items.count) 项可移至废纸篓，可逐项勾选。") {
-                    VStack(alignment: .leading, spacing: 6) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
                         if store.items.isEmpty {
                             if store.scanning { StateLine(kind: .loading, text: "正在扫描缓存、日志、安装包和开发构建产物", id: "clean.state") }
                             else {
                                 StateLine(kind: store.note.hasPrefix("已移到") ? .done : .empty, text: store.note.isEmpty ? "还没有扫描" : store.note, detail: "点“开始扫描”查看缓存、日志、安装包和开发构建产物；“找大文件”仅查看下载目录；卸载应用和残留在「卸载应用」标签。", id: "clean.state")
                             }
                         } else {
-                            ForEach(store.items.indices, id: \.self) { i in
-                                if i > 0 { Hairline().padding(.leading, 36) }
+                            let firstID = store.items.first?.id
+                            ForEach($store.items) { $item in
+                                if item.id != firstID { Hairline().padding(.leading, 36) }
                                 HStack(spacing: 8) {
-                                    Toggle("", isOn: $store.items[i].selected).toggleStyle(.switch).controlSize(.small).labelsHidden().disabled(store.trashing)
+                                    Toggle("", isOn: $item.selected).toggleStyle(.switch).controlSize(.small).labelsHidden().disabled(store.trashing)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text((store.items[i].path as NSString).lastPathComponent).font(DS.body(.medium)).lineLimit(1)
-                                        Text(store.items[i].path).font(DS.sub()).foregroundColor(DS.text.secondary).lineLimit(1)
-                                        if let error = store.failures[store.items[i].path] { Text(error).font(DS.sub()).foregroundColor(DS.text.warn).lineLimit(2) }
+                                        Text((item.path as NSString).lastPathComponent).font(DS.body(.medium)).lineLimit(1)
+                                        Text(item.path).font(DS.sub()).foregroundColor(DS.text.secondary).lineLimit(1)
+                                        if let error = store.failures[item.path] { Text(error).font(DS.sub()).foregroundColor(DS.text.warn).lineLimit(2) }
                                     }
                                     Spacer()
-                                    StatusPill(title: store.items[i].category, tint: DS.text.secondary)
-                                    Text(CleanLogic.fmtSize(store.items[i].size)).font(DS.num(13, .medium))
+                                    StatusPill(title: item.category, tint: DS.text.secondary)
+                                    Text(CleanLogic.fmtSize(item.size)).font(DS.num(13, .medium))
                                 }
                                 .padding(.vertical, 2)
                             }

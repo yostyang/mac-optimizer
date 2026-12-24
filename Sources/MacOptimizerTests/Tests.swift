@@ -188,6 +188,7 @@ enum MOTests {
         V232Tests.tests()
         V233Tests.tests()
         V234Tests.tests()
+        CommercializationTests.tests()
         sec("持久化")
         let d = UserDefaults(suiteName: "mo-selftest")!; d.removePersistentDomain(forName: "mo-selftest")
         var bs = BatterySettings(); bs.alertsOn = true; bs.lowThresholds = [3, 20, 80]; bs.sounds["low"] = "Funk"; bs.save(d)
@@ -198,6 +199,24 @@ enum MOTests {
         let cs2 = CleanStats(defaults: d); check(cs2.optimized == 3 && cs2.quitApps == 1 && cs2.freedMB == 512, "清理统计持久化")
         d.removePersistentDomain(forName: "mo-selftest")
         check(UserDefaults.standard.object(forKey: "launchAtLogin") == nil, "未写入任何登录项设置")
+        if !ciSubset {
+            sec("性能微基准（只读实测）")
+            func bench(_ label: String, iters: Int, _ body: () -> Void) {
+                let t0 = CFAbsoluteTimeGetCurrent()
+                for _ in 0..<iters { body() }
+                let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000 / Double(iters)
+                info(String(format: "BENCH %@ = %.3f ms/op (%d iters)", label, ms, iters))
+            }
+            bench("Readers.sampleProcesses", iters: 10) { _ = Readers.sampleProcesses() }
+            bench("Readers.devices", iters: 10) { _ = Readers.devices() }
+            bench("Readers.memoryFreePercent+loadAvg", iters: 100) { _ = Readers.memoryFreePercent(); _ = Readers.loadAvg() }
+            bench("Sys.procs(libproc)", iters: 5) { _ = Sys.procs() }
+            bench("CleanLogic.scanDirSize(Caches)", iters: 1) { _ = CleanLogic.scanDirSize(NSHomeDirectory() + "/Library/Caches") }
+            if let r1 = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1000, pixelsHigh: 700, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+               let r2 = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1000, pixelsHigh: 700, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
+                bench("MOTests.diffRatio(1000x700)", iters: 10) { _ = diffRatio(r1, r2) }
+            }
+        }
         print("selftest: \(pass) 通过, \(fail) 失败")
         return fail == 0
     }
@@ -413,12 +432,37 @@ enum MOTests {
         }
     }
     static func diffRatio(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Double {
-        guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh else { return 1 }
+        let w = a.pixelsWide, h = a.pixelsHigh
+        guard w == b.pixelsWide, h == b.pixelsHigh, w > 0, h > 0 else { return 1 }
+        if !a.isPlanar, !b.isPlanar, a.bitsPerSample == 8, b.bitsPerSample == 8,
+           a.samplesPerPixel >= 3, b.samplesPerPixel >= 3,
+           let pa = a.bitmapData, let pb = b.bitmapData {
+            let aBpr = a.bytesPerRow, bBpr = b.bytesPerRow
+            let aSpp = a.samplesPerPixel, bSpp = b.samplesPerPixel
+            var d = 0, n = 0
+            var y = 0
+            while y < h {
+                let rowA = pa.advanced(by: y * aBpr)
+                let rowB = pb.advanced(by: y * bBpr)
+                var x = 0
+                while x < w {
+                    n += 1
+                    let oa = x * aSpp, ob = x * bSpp
+                    let dr = abs(Int(rowA[oa]) - Int(rowB[ob]))
+                    let dg = abs(Int(rowA[oa + 1]) - Int(rowB[ob + 1]))
+                    let db = abs(Int(rowA[oa + 2]) - Int(rowB[ob + 2]))
+                    // 2x→1x 归一化会在文字边缘留下抗锯齿噪声；115 ≈ 0.45 * 255，只统计肉眼可见变化
+                    if dr + dg + db > 115 { d += 1 }
+                    x += 2
+                }
+                y += 2
+            }
+            return Double(d) / Double(max(1, n))
+        }
         var d = 0, n = 0
-        for y in stride(from: 0, to: a.pixelsHigh, by: 2) { for x in stride(from: 0, to: a.pixelsWide, by: 2) {
+        for y in stride(from: 0, to: h, by: 2) { for x in stride(from: 0, to: w, by: 2) {
             n += 1
             guard let p = a.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), let q = b.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { d += 1; continue }
-            // 2x→1x 归一化会在文字边缘留下抗锯齿噪声；只统计肉眼可见的颜色/位置变化
             if abs(p.redComponent - q.redComponent) + abs(p.greenComponent - q.greenComponent) + abs(p.blueComponent - q.blueComponent) > 0.45 { d += 1 }
         } }
         return Double(d) / Double(max(1, n))
@@ -477,7 +521,7 @@ enum MOTests {
         w.makeKeyAndOrderFront(nil)
         ensureActive(w, "截图窗口")
         primeAX() // 外部只读客户端使本轮离屏视图也生成真实 AX 文字节点
-        settle(10)
+        _ = waitUntil(10) { mon.cpuHist.count >= 3 }
         check(mon.cpuHist.count >= 3, "已采样", "\(mon.cpuHist.count) 次")
         let modes: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
         let realCharge = ChargeClient.shared; ChargeClient.shared = chargeFixture()   // 用最高的「已安装」状态检查布局
@@ -490,7 +534,7 @@ enum MOTests {
             let host = NSHostingView(rootView: ChargeCard(c: fixture).padding(20).frame(width: 520).background(pageBG))
             let size = host.fittingSize; host.frame = NSRect(origin: .zero, size: size)
             let cw = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: size.width, height: size.height), styleMask: [.titled], backing: .buffered, defer: false)
-            cw.appearance = NSAppearance(named: ap); cw.contentView = host; cw.orderFrontRegardless(); settle(1.0)
+            cw.appearance = NSAppearance(named: ap); cw.contentView = host; cw.orderFrontRegardless(); settle(0.35)
             contrast(host, pngRep(host, out + "/charge-\(mode).png"), "充电卡片 \(mode)")
             fits(host, "充电卡片 \(mode)")
             cw.orderOut(nil)
@@ -539,7 +583,7 @@ enum MOTests {
                 let host = NSHostingView(rootView: view.frame(width: Layout.idealSize.width - 212, height: Layout.idealSize.height).background(pageBG))
                 let size = host.fittingSize; host.frame = NSRect(origin: .zero, size: size)
                 let cw = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: size.width, height: size.height), styleMask: [.titled], backing: .buffered, defer: false)
-                cw.appearance = NSAppearance(named: ap); cw.contentView = host; cw.orderFrontRegardless(); settle(1.0)
+                cw.appearance = NSAppearance(named: ap); cw.contentView = host; cw.orderFrontRegardless(); settle(0.35)
                 _ = pngRep(host, out + "/\(name)-\(mode).png")
                 fits(host, "\(name) \(mode)")
                 cw.orderOut(nil)

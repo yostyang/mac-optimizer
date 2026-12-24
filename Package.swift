@@ -14,7 +14,7 @@ let package = Package(
             name: "MacOptimizer",
             path: "Sources/MacOptimizer",
             swiftSettings: [
-                .unsafeFlags(["-strict-concurrency=complete"]),
+                .unsafeFlags(["-strict-concurrency=complete", "-warnings-as-errors"]),
             ]
         ),
     ]

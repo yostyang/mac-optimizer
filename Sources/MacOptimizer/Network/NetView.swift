@@ -17,7 +17,9 @@ struct NetworkPage: View {
                     Button("诊断") { nav.netTab = 0 }.buttonStyle(PillButton(filled: nav.netTab == 0)).accessibilityIdentifier("net.tab.0")
                     Button("测速") { nav.netTab = 1 }.buttonStyle(PillButton(filled: nav.netTab == 1)).accessibilityIdentifier("net.tab.1")
                     Button("流量") { nav.netTab = 2 }.buttonStyle(PillButton(filled: nav.netTab == 2)).accessibilityIdentifier("net.tab.2")
+                    #if ENABLE_SPLIT_NET
                     Button("分流优化") { nav.netTab = 3 }.buttonStyle(PillButton(filled: nav.netTab == 3)).accessibilityIdentifier("net.tab.3")
+                    #endif
                 }
                 if nav.netTab == 0 {
                     Button { nd.run(); dns.refresh(); NetCard.shared.refresh() } label: { Label(nd.running ? "诊断中…" : "开始诊断", systemImage: "stethoscope") }.buttonStyle(PillButton()).disabled(nd.running).accessibilityIdentifier("net.run")
@@ -31,10 +33,19 @@ struct NetworkPage: View {
             } else if nav.netTab == 2 {
                 TrafficTab24()
             } else {
+                #if ENABLE_SPLIT_NET
                 SplitNetTab()
+                #else
+                NetworkOverview(showDetails: $showDetails)
+                #endif
             }
         }
-        .onAppear { dns.refresh() }
+        .onAppear {
+            #if !ENABLE_SPLIT_NET
+            if nav.netTab == 3 { nav.netTab = 0 }
+            #endif
+            dns.refresh()
+        }
         .sheet(isPresented: $showDetails) { diagnosticDetails }
     }
     var diagnosticDetails: some View {

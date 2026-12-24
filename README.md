@@ -59,6 +59,8 @@ xattr -dr com.apple.quarantine "/Applications/Mac一键优化.app"
 
 ## 从源码构建
 
+开发入口见 [AGENTS.md](AGENTS.md)，当前检查与历史资料见 [文档索引](docs/engineering-context-audit.md)。
+
 需要 Xcode 命令行工具，无需 Xcode 工程：
 
 ```bash
