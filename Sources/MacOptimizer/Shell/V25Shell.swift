@@ -16,19 +16,19 @@ let navGroups = ["状态", "日常控制", "整理与恢复", "全部工具", "�
 let navPages: [NavPage] = [
     NavPage(id: .overview, icon: "square.grid.2x2", title: "概览", sub: "卡不卡、为什么、怎么处理", group: "状态"),
     NavPage(id: .monitor, icon: "waveform.path.ecg", title: "实时监控", sub: "CPU、内存、磁盘、网络", group: "状态"),
-    NavPage(id: .battery, icon: "battery.75", title: "电池", sub: "健康、耗电与充电上限", group: "状态"),
+    NavPage(id: .battery, icon: "bolt.batteryblock", title: "电池", sub: "健康、耗电与充电上限", group: "状态"),
     NavPage(id: .display, icon: "display", title: "显示器", sub: "亮度、场景与分辨率", group: "日常控制"),
-    NavPage(id: .network, icon: "network", title: "网络诊断", sub: "延迟、DNS 与测速", group: "日常控制"),
+    NavPage(id: .network, icon: "wifi", title: "网络诊断", sub: "延迟、DNS 与测速", group: "日常控制"),
     NavPage(id: .split, icon: "rectangle.split.3x1", title: "桌面分区", sub: "每块屏幕的窗口分区模板", group: "日常控制"),
     NavPage(id: .clean, icon: "trash", title: "清理预览", sub: "先扫描、勾选，再进废纸篓", group: "整理与恢复"),
     NavPage(id: .tool(.startup), icon: "power", title: "开机启动", sub: "关掉不需要的开机自启", group: "整理与恢复"),
-    NavPage(id: .changes, icon: "list.clipboard", title: "改动与提醒", sub: "DNS、清理记录与异常提醒", group: "整理与恢复"),
-    NavPage(id: .tool(.resources), icon: "chart.bar.xaxis", title: "资源排行", sub: "按内存列出前 15 个普通应用，数据与实时监控同步", group: "全部工具"),
-    NavPage(id: .tool(.browsers), icon: "globe", title: "浏览器", sub: "同时开太多浏览器会拖慢系统", group: "全部工具"),
+    NavPage(id: .changes, icon: "clock.arrow.circlepath", title: "改动与提醒", sub: "DNS、清理记录与异常提醒", group: "整理与恢复"),
+    NavPage(id: .tool(.resources), icon: "chart.bar", title: "资源排行", sub: "按内存列出前 15 个普通应用，数据与实时监控同步", group: "全部工具"),
+    NavPage(id: .tool(.browsers), icon: "safari", title: "浏览器", sub: "同时开太多浏览器会拖慢系统", group: "全部工具"),
     NavPage(id: .tool(.spotlight), icon: "magnifyingglass", title: "Spotlight", sub: "索引卡住时一键重启", group: "全部工具"),
-    NavPage(id: .tool(.virtualMachines), icon: "shippingbox", title: "虚拟机", sub: "Claude 等应用的后台虚拟机", group: "全部工具"),
+    NavPage(id: .tool(.virtualMachines), icon: "cube", title: "虚拟机", sub: "Claude 等应用的后台虚拟机", group: "全部工具"),
     NavPage(id: .tool(.vpn), icon: "lock.shield", title: "网络与 VPN", sub: "多个 VPN 同时运行会互相冲突", group: "全部工具"),
-    NavPage(id: .tool(.displayPerformance), icon: "rectangle.on.rectangle", title: "显示性能", sub: "减轻大屏幕的渲染负担", group: "全部工具"),
+    NavPage(id: .tool(.displayPerformance), icon: "slider.horizontal.3", title: "显示性能", sub: "减轻大屏幕的渲染负担", group: "全部工具"),
     NavPage(id: .settings, icon: "gearshape", title: "设置", sub: "全局快捷键、菜单栏与启动", group: "设置"),
 ]
 
@@ -385,11 +385,10 @@ struct Sidebar: View {
         return Button { sel = p.id } label: {
             HStack(spacing: 8) {
                 Image(systemName: p.icon)
-                    .symbolRenderingMode(.hierarchical)
-                    .symbolVariant(on ? .fill : .none)
-                    .font(DS.body(.medium))
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 13.5, weight: on ? .semibold : .regular))   // 图标：统一等线宽单色
                     .foregroundColor(on ? accentText : DS.text.secondary)
-                    .frame(width: DS.Icon.nav)
+                    .frame(width: DS.Icon.nav, height: DS.Icon.nav, alignment: .center)
                 Text(p.title).font(DS.body(on ? .medium : .regular))
                     .foregroundColor(on ? .primary : DS.text.secondary)
                     .contrastTarget(on ? "sidebar.item.selected" : "sidebar.item")
@@ -422,8 +421,10 @@ struct Sidebar: View {
                 }.padding(.horizontal, 8)
             }
             Spacer(minLength: 0)
-            HStack(spacing: 5) {
-                Image(systemName: "lock.shield").font(DS.cap())
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.shield")
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 12, weight: .regular))   // 图标：底部安全提示
                 Text("清理先进废纸篓").font(DS.cap())
             }.foregroundColor(DS.text.secondary).padding(.horizontal, 16).padding(.bottom, 12)
         }
