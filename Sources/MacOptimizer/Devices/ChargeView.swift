@@ -196,7 +196,12 @@ struct ChargeCard: View {
                 small("这台 Mac 的固件没有可用的充电控制键，无法限制充电。可以使用 macOS 自带的「充电上限」（80–100%）：")
                 Button { SystemPanes.battery() } label: { Label("打开系统设置 › 电池", systemImage: "gear") }.buttonStyle(PillButton(filled: false))
             case .notInstalled, .needsApproval, .starting, .failed:
-                small("充电上限等需要后台助手（系统设置里允许一次）。默认不装。本机用断开电源实现上限，接外接显示器时会自动暂停。")
+                if c.localCaps.adapterMode {
+                    Label("本机无停充键（仅支持 CHIE 断开电源模式），开启限充会在上限附近反复用电池充放、显著增加循环次数。建议优先使用系统设置 › 电池。", systemImage: "exclamationmark.triangle.fill")
+                        .font(DS.sub()).foregroundColor(DS.text.warn).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    small("充电上限等需要后台助手（系统设置里允许一次）。默认不装。")
+                }
                 small("本机支持：" + capsText(c.localCaps)).accessibilityIdentifier("charge.caps")
                 if c.phase == .needsApproval {
                     small("等待授权：在「系统设置 › 通用 › 登录项与扩展」里打开「Mac一键优化」的后台项目开关，并输入管理员密码。").foregroundColor(DS.text.warn)
@@ -208,7 +213,14 @@ struct ChargeCard: View {
                 } else if c.phase == .starting {
                     small("助手已允许，正在连接…")
                 } else {
-                    Button { c.install() } label: { Label("安装充电助手", systemImage: "lock.shield") }.buttonStyle(PillButton()).accessibilityIdentifier("charge.install")
+                    HStack(spacing: 8) {
+                        if c.localCaps.adapterMode {
+                            Button { SystemPanes.battery() } label: { Label("打开系统设置 › 电池", systemImage: "gear") }.buttonStyle(PillButton())
+                            Button { c.install() } label: { Label("仍要安装充电助手", systemImage: "lock.shield") }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("charge.install")
+                        } else {
+                            Button { c.install() } label: { Label("安装充电助手", systemImage: "lock.shield") }.buttonStyle(PillButton()).accessibilityIdentifier("charge.install")
+                        }
+                    }
                 }
             case .ready:
                 controls
@@ -271,12 +283,35 @@ struct ChargeCard: View {
             } else if s.displayPaused == true && s.caps.adapterMode {
                 Label("接着外接显示器时不断开电源（否则显示器会掉线），先正常充电；拔掉显示器约 10 秒后自动恢复上限。", systemImage: "display")
                     .font(DS.sub()).foregroundColor(DS.text.warn).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("charge.paused")
-            } else if s.caps.adapterMode {
-                small("本机无停充键：到上限断开电源用电池，降到下沿再接通。")
-            } else if s.caps.adapter {
+            } else if s.caps.adapter && !s.caps.adapterMode {
                 Toggle("高于上限时自动放电（插着电源也用电池）", isOn: Binding(get: { s.settings.autoDischarge }, set: { c.setDischarge($0) })).toggleStyle(.switch).controlSize(.small)
             }
         }.font(DS.sub()).disabled(!s.settings.enabled || cal.isActive).opacity(s.settings.enabled && !cal.isActive ? 1 : 0.5)
+        if s.caps.adapterMode && s.dockProtected != true && s.displayPaused != true {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label(
+                    s.settings.enabled
+                        ? "本机无停充键（CHIE 断开电源模式）：达上限后会反复用电池降到下沿再充，会显著增加循环次数，建议关闭并改用系统电池设置。"
+                        : "本机无停充键（仅支持断开电源模式），开启会在上限附近反复充放增加循环，建议改用系统电池设置。",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(DS.sub())
+                .foregroundColor(s.settings.enabled ? DS.text.warn : DS.text.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("charge.adapter.warn")
+                Spacer(minLength: 4)
+                if s.settings.enabled {
+                    Button("关闭并改用系统设置") {
+                        c.setLimit(s.settings.limit, enabled: false)
+                        SystemPanes.battery()
+                    }
+                    .buttonStyle(.plain).font(DS.sub(.medium)).foregroundColor(accentText).fixedSize()
+                } else {
+                    Button("系统电池设置") { SystemPanes.battery() }
+                        .buttonStyle(.plain).font(DS.sub(.medium)).foregroundColor(accentText).fixedSize()
+                }
+            }
+        }
         HStack(spacing: 8) {
             Button { c.topUp(!s.topUp) } label: { Label(s.topUp ? "取消充满" : "充到 100%", systemImage: "bolt.fill").lineLimit(1).fixedSize() }.buttonStyle(PillButton(filled: false)).disabled(!s.settings.enabled || cal.isActive).accessibilityIdentifier("charge.topup")
             Button { cal.start(chargeClient: c) } label: { Label("满充校准", systemImage: "dial.high").lineLimit(1).fixedSize() }.buttonStyle(PillButton(filled: false)).disabled(!s.settings.enabled || cal.isActive).accessibilityIdentifier("charge.calibrate")

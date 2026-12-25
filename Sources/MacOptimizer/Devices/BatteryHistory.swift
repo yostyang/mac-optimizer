@@ -206,6 +206,7 @@ struct BatteryAdvice: Equatable {
     let kind: Kind
     let text: String
     let suggestCalibration: Bool
+    var suggestSystemBatterySettings: Bool = false
 }
 
 enum BatteryAdvisor {
@@ -216,14 +217,31 @@ enum BatteryAdvisor {
         calibrationDueDays: Int?,
         calibrationActive: Bool,
         limitEnabled: Bool,
-        keepAwakeOn: Bool
+        keepAwakeOn: Bool,
+        adapterMode: Bool = false
     ) -> BatteryAdvice {
         if let t = s.batteryTemp, t > 40 {
             let extra = keepAwakeOn ? "当前开着「保持常亮」，" : ""
             return BatteryAdvice(kind: .warn, text: "电池温度偏高（\(String(format: "%.1f°C", t))），\(extra)建议避免边充边高负载并放在通风处。", suggestCalibration: false)
         }
         if s.batteryCondition == "建议维修" {
-            return BatteryAdvice(kind: .warn, text: "系统提示电池需要维修，可在系统电池设置中查看详情。", suggestCalibration: false)
+            return BatteryAdvice(kind: .warn, text: "系统提示电池需要维修，可在系统电池设置中查看详情。", suggestCalibration: false, suggestSystemBatterySettings: true)
+        }
+        if limitEnabled && adapterMode {
+            if let v = velocity, v.isHigh {
+                return BatteryAdvice(
+                    kind: .warn,
+                    text: String(format: "本机仅支持断开电源（CHIE）模式，开启限充会在上限附近反复充放，近 %d 天已新增 %d 次循环（日均 %.1f 次）。建议关闭本应用充电上限，改用系统设置 › 电池。", v.windowDays, v.deltaCycles, v.perDay),
+                    suggestCalibration: false,
+                    suggestSystemBatterySettings: true
+                )
+            }
+            return BatteryAdvice(
+                kind: .warn,
+                text: "本机无停充键（仅支持断开电源 CHIE 模式），开启限充会在上限附近反复用电池充放，持续增加循环次数。建议关闭本应用充电上限，改用系统设置 › 电池。",
+                suggestCalibration: false,
+                suggestSystemBatterySettings: true
+            )
         }
         if calibrationActive {
             return BatteryAdvice(kind: .action, text: "正在执行满充校准：充到 100% 后静置满时长会自动恢复原充电上限。", suggestCalibration: false)
@@ -237,6 +255,8 @@ enum BatteryAdvisor {
         if let v = velocity, v.isHigh {
             if limitEnabled {
                 return BatteryAdvice(kind: .warn, text: String(format: "近 %d 天新增 %d 次循环（日均 %.1f 次）。桌边办公尽量插着电，限充开启时走电源直供，几乎不涨循环。", v.windowDays, v.deltaCycles, v.perDay), suggestCalibration: false)
+            } else if adapterMode {
+                return BatteryAdvice(kind: .warn, text: String(format: "近 %d 天新增 %d 次循环（日均 %.1f 次），损耗偏快。本机无停充键，建议桌边保持插电并使用系统设置 › 电池。", v.windowDays, v.deltaCycles, v.perDay), suggestCalibration: false, suggestSystemBatterySettings: true)
             } else {
                 return BatteryAdvice(kind: .warn, text: String(format: "近 %d 天新增 %d 次循环（日均 %.1f 次），损耗偏快。建议开启 80%% 充电上限并在桌边保持插电。", v.windowDays, v.deltaCycles, v.perDay), suggestCalibration: false)
             }
@@ -245,10 +265,15 @@ enum BatteryAdvisor {
             return BatteryAdvice(kind: .warn, text: String(format: "电池温度 %.1f°C 且当前负载较高，长时间高热会加速老化，可关闭非必要的常亮或高耗电标签页。", t), suggestCalibration: false)
         }
         if let h = s.batteryHealth, h < 80 {
-            return BatteryAdvice(kind: .warn, text: "估算容量比低于 80%，可在系统电池设置中核对健康状态。", suggestCalibration: false)
+            return BatteryAdvice(kind: .warn, text: "估算容量比低于 80%，可在系统电池设置中核对健康状态。", suggestCalibration: false, suggestSystemBatterySettings: true)
         }
         if s.batteryHealth != nil && s.batteryCondition == "正常" {
-            return BatteryAdvice(kind: .good, text: limitEnabled ? "电池状态良好。桌边保持插电可走电源直供，减少循环增长。" : "电池状态良好。可在下方管理充电上限。", suggestCalibration: false)
+            if limitEnabled {
+                return BatteryAdvice(kind: .good, text: "电池状态良好。桌边保持插电可走电源直供，减少循环增长。", suggestCalibration: false)
+            } else if adapterMode {
+                return BatteryAdvice(kind: .good, text: "电池状态良好。本机无停充键，建议优先使用系统设置 › 电池管理充电。", suggestCalibration: false)
+            }
+            return BatteryAdvice(kind: .good, text: "电池状态良好。可在下方管理充电上限。", suggestCalibration: false)
         }
         return BatteryAdvice(kind: .neutral, text: "部分健康信息尚未取得，可在系统电池设置中查看。", suggestCalibration: false)
     }

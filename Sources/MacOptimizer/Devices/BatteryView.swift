@@ -130,10 +130,11 @@ struct BatteryPage: View {
         let drift = BatteryBMSDrift.evaluate(designMah: s.designMah, fullMah: s.fullMah, nominalMah: s.nominalMah)
         let velocity = hist.store.velocity(days: 30, now: now)
         let limitOn = cc.phase == .ready && cc.st.settings.enabled
+        let adapterMode = cc.phase == .ready ? cc.st.caps.adapterMode : cc.localCaps.adapterMode
         let dueDays = hist.store.calibrationDueDays(limitEnabled: limitOn, intervalDays: al.settings.calibrationIntervalDays, now: now)
         let adv = BatteryAdvisor.evaluate(
             snapshot: s, drift: drift, velocity: velocity, calibrationDueDays: dueDays,
-            calibrationActive: cal.isActive, limitEnabled: limitOn, keepAwakeOn: awake.on
+            calibrationActive: cal.isActive, limitEnabled: limitOn, keepAwakeOn: awake.on, adapterMode: adapterMode
         )
         return Card(title: "电池健康", icon: "heart.text.square") {
             if let b = s.battery {
@@ -170,6 +171,10 @@ struct BatteryPage: View {
                     if adv.suggestCalibration && limitOn && !cal.isActive {
                         Spacer(minLength: 4)
                         Button("满充校准") { cal.start(chargeClient: cc, snapshot: s) }
+                            .buttonStyle(.plain).font(DS.sub(.medium)).foregroundColor(accentText).fixedSize()
+                    } else if adv.suggestSystemBatterySettings {
+                        Spacer(minLength: 4)
+                        Button("系统电池设置") { SystemPanes.battery() }
                             .buttonStyle(.plain).font(DS.sub(.medium)).foregroundColor(accentText).fixedSize()
                     }
                 }

@@ -111,10 +111,22 @@ enum BatteryHealthTests {
 
         let highVel = BatteryCycleVelocity(windowDays: 30, deltaCycles: 32, perDay: 1.07)
         let adv2 = BatteryAdvisor.evaluate(snapshot: s, drift: nil, velocity: highVel, calibrationDueDays: nil, calibrationActive: false, limitEnabled: true, keepAwakeOn: false)
-        MOTests.check(adv2.kind == .warn && adv2.text.contains("电源直供"), "高频循环且开限充时提醒桌边插电走电源直供")
+        MOTests.check(adv2.kind == .warn && adv2.text.contains("电源直供"), "高频循环且开限充（非 CHIE）时提醒桌边插电走电源直供")
+
+        // CHIE 断电模式（adapterMode = true）开启限充：优先提醒循环增长，绝不误导说“电源直供”
+        let advChieOn = BatteryAdvisor.evaluate(snapshot: s, drift: drift, velocity: highVel, calibrationDueDays: nil, calibrationActive: false, limitEnabled: true, keepAwakeOn: false, adapterMode: true)
+        MOTests.check(advChieOn.kind == .warn && advChieOn.suggestSystemBatterySettings && advChieOn.text.contains("CHIE") && !advChieOn.text.contains("电源直供"), "CHIE 模式开限充时警告循环增长并建议改用系统电池设置", advChieOn.text)
+
+        // CHIE 断电模式关闭限充 + 高频循环：不建议开启第三方 80% 限充
+        let advChieOffHigh = BatteryAdvisor.evaluate(snapshot: s, drift: nil, velocity: highVel, calibrationDueDays: nil, calibrationActive: false, limitEnabled: false, keepAwakeOn: false, adapterMode: true)
+        MOTests.check(advChieOffHigh.kind == .warn && advChieOffHigh.suggestSystemBatterySettings && !advChieOffHigh.text.contains("开启 80%"), "CHIE 模式未开限充且高频循环时不建议开启第三方 80% 限充", advChieOffHigh.text)
+
+        // CHIE 断电模式关闭限充 + 正常状态：提示使用系统电池设置
+        let advChieGood = BatteryAdvisor.evaluate(snapshot: s, drift: nil, velocity: nil, calibrationDueDays: nil, calibrationActive: false, limitEnabled: false, keepAwakeOn: false, adapterMode: true)
+        MOTests.check(advChieGood.kind == .good && advChieGood.text.contains("系统设置 › 电池") && !advChieGood.text.contains("电源直供"), "CHIE 模式状态良好时推荐系统电池设置")
 
         s.batteryTemp = 42
-        let adv3 = BatteryAdvisor.evaluate(snapshot: s, drift: drift, velocity: highVel, calibrationDueDays: 35, calibrationActive: false, limitEnabled: true, keepAwakeOn: true)
+        let adv3 = BatteryAdvisor.evaluate(snapshot: s, drift: drift, velocity: highVel, calibrationDueDays: 35, calibrationActive: false, limitEnabled: true, keepAwakeOn: true, adapterMode: true)
         MOTests.check(adv3.kind == .warn && adv3.text.contains("保持常亮"), "高温优先级最高且识别常亮状态")
     }
 }
