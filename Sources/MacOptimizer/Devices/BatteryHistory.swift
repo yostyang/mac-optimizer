@@ -155,6 +155,68 @@ struct BatteryHistoryStore: Codable, Equatable {
         guard let days = daysSinceFullCharge(now: now, calendar: calendar), days >= intervalDays else { return nil }
         return days
     }
+
+    /// 每周电池循环与容量异常核对（对比近 7 天窗口起点与当前快照）
+    func weeklyAudit(
+        snapshot s: Snapshot,
+        cycleThreshold: Int = 4,
+        capacityDropThreshold: Double = 2.0,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> BatteryWeeklyAudit? {
+        guard let curCycles = s.cycles else { return nil }
+        let todayKey = Self.dayKey(now, calendar: calendar)
+        guard let cutoff = calendar.date(byAdding: .day, value: -7, to: now) else { return nil }
+        let cutoffKey = Self.dayKey(cutoff, calendar: calendar)
+        // 取近 7 天内最早的一条记录作为基线
+        let baseline = records.first(where: { $0.day >= cutoffKey && $0.day <= todayKey })
+        let spanDays: Int
+        let deltaCycles: Int
+        var capDrop: Double? = nil
+        if let base = baseline, let baseDate = Self.parseDay(base.day, calendar: calendar) {
+            spanDays = max(1, calendar.dateComponents([.day], from: baseDate, to: now).day ?? 1)
+            deltaCycles = max(0, curCycles - base.cycles)
+            if s.designMah > 0, base.fullMah > 0, s.fullMah > 0 {
+                let basePct = Double(base.fullMah) / Double(s.designMah) * 100.0
+                let curPct = Double(s.fullMah) / Double(s.designMah) * 100.0
+                let drop = basePct - curPct
+                if drop > 0 { capDrop = drop }
+            }
+        } else {
+            spanDays = 0
+            deltaCycles = 0
+        }
+        var reasons: [String] = []
+        if deltaCycles >= max(1, cycleThreshold) {
+            reasons.append("近 \(spanDays) 天新增 \(deltaCycles) 次循环（偏快）")
+        }
+        if let drop = capDrop, drop >= capacityDropThreshold {
+            reasons.append(String(format: "实测最大容量较 %d 天前下降 %.1f%%", spanDays, drop))
+        }
+        let badCond = s.batteryCondition == "建议维修"
+        if badCond {
+            reasons.append("系统健康状态为「建议维修」")
+        }
+        // 样本不足 5 天且无异常时不输出伪周报
+        guard !reasons.isEmpty || spanDays >= 5 else { return nil }
+        return BatteryWeeklyAudit(
+            spanDays: spanDays,
+            deltaCycles: deltaCycles,
+            capacityDropPercent: capDrop,
+            abnormalCondition: badCond,
+            reasons: reasons
+        )
+    }
+}
+
+struct BatteryWeeklyAudit: Equatable {
+    let spanDays: Int
+    let deltaCycles: Int
+    let capacityDropPercent: Double?
+    let abnormalCondition: Bool
+    let reasons: [String]
+    var isAbnormal: Bool { !reasons.isEmpty }
+    var summaryText: String { reasons.joined(separator: "；") }
 }
 
 @MainActor

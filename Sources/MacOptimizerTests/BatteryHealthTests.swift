@@ -128,5 +128,60 @@ enum BatteryHealthTests {
         s.batteryTemp = 42
         let adv3 = BatteryAdvisor.evaluate(snapshot: s, drift: drift, velocity: highVel, calibrationDueDays: 35, calibrationActive: false, limitEnabled: true, keepAwakeOn: true, adapterMode: true)
         MOTests.check(adv3.kind == .warn && adv3.text.contains("保持常亮"), "高温优先级最高且识别常亮状态")
+
+        weeklyAuditTests()
+    }
+
+    private static func weeklyAuditTests() {
+        var store = BatteryHistoryStore()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let base = Date(timeIntervalSince1970: 1_760_000_000)
+
+        var s = Snapshot(); s.battery = 84; s.onAC = true; s.cycles = 238; s.designMah = 8694; s.fullMah = 7146; s.nominalMah = 7390; s.batteryCondition = "正常"
+        store.record(s, at: base, calendar: cal)
+
+        // 正常一周：+2 次循环，容量稳定 -> 不报异常
+        let day6 = base.addingTimeInterval(6 * 86400)
+        s.cycles = 240; s.fullMah = 7130
+        let normalAudit = store.weeklyAudit(snapshot: s, cycleThreshold: 4, now: day6, calendar: cal)
+        MOTests.check(normalAudit != nil && normalAudit?.isAbnormal == false, "正常一周（+2 次循环、容量稳定）不报异常")
+
+        // 异常高频：6 天新增 5 次循环 -> 报异常
+        s.cycles = 243
+        let highCycleAudit = store.weeklyAudit(snapshot: s, cycleThreshold: 4, now: day6, calendar: cal)
+        MOTests.check(highCycleAudit?.isAbnormal == true && highCycleAudit?.summaryText.contains("新增 5 次循环") == true, "近 7 天新增 ≥4 次循环触发异常", highCycleAudit?.summaryText ?? "")
+
+        // 短时间突发异常：仅 2 天就新增 4 次循环 -> 立即捕获，不等满 5 天
+        let day2 = base.addingTimeInterval(2 * 86400)
+        s.cycles = 242
+        let burstAudit = store.weeklyAudit(snapshot: s, cycleThreshold: 4, now: day2, calendar: cal)
+        MOTests.check(burstAudit?.isAbnormal == true && burstAudit?.deltaCycles == 4, "2 天内突发 +4 次循环立即触发异常")
+
+        // 容量骤降 ≥ 2%：7146 -> 6950 mAh（下降 2.25%）-> 触发异常
+        s.cycles = 239; s.fullMah = 6950
+        let dropAudit = store.weeklyAudit(snapshot: s, cycleThreshold: 4, now: day6, calendar: cal)
+        MOTests.check(dropAudit?.isAbnormal == true && dropAudit?.summaryText.contains("下降") == true, "7 天内实测容量骤降 ≥2% 触发异常", dropAudit?.summaryText ?? "")
+
+        // BatteryAlerts 通知触发与 7 天冷却防骚扰
+        let suite = "mo.test.weekly.\(getpid())"
+        let ud = UserDefaults(suiteName: suite)!; ud.removePersistentDomain(forName: suite)
+        defer { ud.removePersistentDomain(forName: suite) }
+        let alerts = BatteryAlerts(defaults: ud)
+        alerts.settings.alertsOn = true
+        alerts.settings.weeklyCycleAuditOn = true
+        alerts.settings.weeklyCycleThreshold = 4
+        var fired: [AlertEvent] = []
+        alerts.sink = { fired.append($0) }
+
+        s.cycles = 243; s.fullMah = 7146
+        alerts.handle(s, history: store, now: day6)
+        let weeklyCount1 = fired.filter { if case .weeklyCycleAnomaly = $0 { return true }; return false }.count
+        MOTests.check(weeklyCount1 == 1, "首次触发电池循环周检异常发送 1 次通知")
+
+        // 1 天内再次采样：7 天冷却期内不重复打扰
+        alerts.handle(s, history: store, now: day6.addingTimeInterval(86400))
+        let weeklyCount2 = fired.filter { if case .weeklyCycleAnomaly = $0 { return true }; return false }.count
+        MOTests.check(weeklyCount2 == 1, "7 天冷却期内不重复推送周检异常")
     }
 }

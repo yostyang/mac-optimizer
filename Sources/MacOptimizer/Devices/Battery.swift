@@ -17,6 +17,8 @@ struct BatterySettings: Codable, Equatable {
     var menuIndicator = "cpu"   // cpu / score / battery
     var calibrationReminderOn = true
     var calibrationIntervalDays = 30
+    var weeklyCycleAuditOn = true
+    var weeklyCycleThreshold = 4
 
     init() {}
     init(from decoder: Decoder) throws {
@@ -38,6 +40,8 @@ struct BatterySettings: Codable, Equatable {
         menuIndicator = try c.decodeIfPresent(String.self, forKey: .menuIndicator) ?? "cpu"
         calibrationReminderOn = try c.decodeIfPresent(Bool.self, forKey: .calibrationReminderOn) ?? true
         calibrationIntervalDays = try c.decodeIfPresent(Int.self, forKey: .calibrationIntervalDays) ?? 30
+        weeklyCycleAuditOn = try c.decodeIfPresent(Bool.self, forKey: .weeklyCycleAuditOn) ?? true
+        weeklyCycleThreshold = try c.decodeIfPresent(Int.self, forKey: .weeklyCycleThreshold) ?? 4
     }
 
     static let key = "battery.settings"
@@ -55,8 +59,9 @@ enum AlertEvent: Equatable {
     case drain(String, Double)
     case calibrationDue(Int)
     case calibrationDone(String)
+    case weeklyCycleAnomaly(String)
     var soundKey: String {
-        switch self { case .plugged: return "plug"; case .unplugged: return "unplug"; case .upper: return "upper"; case .full, .calibrationDone: return "full"; case .low, .deviceLow, .drain, .calibrationDue: return "low"; case .deviceFull: return "full" }
+        switch self { case .plugged: return "plug"; case .unplugged: return "unplug"; case .upper: return "upper"; case .full, .calibrationDone: return "full"; case .low, .deviceLow, .drain, .calibrationDue, .weeklyCycleAnomaly: return "low"; case .deviceFull: return "full" }
     }
     var text: (String, String) {
         switch self {
@@ -70,6 +75,7 @@ enum AlertEvent: Equatable {
         case .drain(let n, let wh): return ("\(n) 耗电异常", String(format: "过去一小时用了约 %.1f Wh，明显高于平时", wh))
         case .calibrationDue(let days): return ("建议做一次满充校准", "已连续 \(days) 天未满充，可在电池页一键满充校准，减少电量估算偏移")
         case .calibrationDone(let summary): return ("满充校准已完成", summary)
+        case .weeklyCycleAnomaly(let summary): return ("电池循环周检异常", summary + "，建议检查充电设置或系统电池状态")
         }
     }
 }
@@ -318,22 +324,35 @@ final class BatteryAlerts: ObservableObject {
         }
     }
     static let lastCalReminderKey = "battery.calibration.lastReminderAt"
-    func handle(_ x: Snapshot) {
+    static let lastWeeklyAuditKey = "battery.weeklyAudit.lastReminderAt"
+    func handle(_ x: Snapshot, history: BatteryHistoryStore? = nil, now: Date = Date()) {
         let s = settings
         guard s.alertsOn else { return }
         var evs: [AlertEvent] = []
         if let lvl = x.battery { evs += engine.update(level: lvl, onAC: x.onAC, settings: s) }
         if s.deviceAlertsOn { evs += engine.devices(x.devices, settings: s) }
+        let histStore = history ?? BatteryHistory.shared.store
         if s.calibrationReminderOn, !BatteryCalibration.shared.isActive,
-           let dueDays = BatteryHistory.shared.store.calibrationDueDays(
+           let dueDays = histStore.calibrationDueDays(
                limitEnabled: ChargeClient.shared.st.settings.enabled,
-               intervalDays: s.calibrationIntervalDays
+               intervalDays: s.calibrationIntervalDays,
+               now: now
            ) {
             let last = defaults.double(forKey: Self.lastCalReminderKey)
-            let nowTs = Date().timeIntervalSince1970
+            let nowTs = now.timeIntervalSince1970
             if last == 0 || nowTs - last >= 7 * 86400 {
                 defaults.set(nowTs, forKey: Self.lastCalReminderKey)
                 evs.append(.calibrationDue(dueDays))
+            }
+        }
+        if s.weeklyCycleAuditOn,
+           let audit = histStore.weeklyAudit(snapshot: x, cycleThreshold: s.weeklyCycleThreshold, now: now),
+           audit.isAbnormal {
+            let last = defaults.double(forKey: Self.lastWeeklyAuditKey)
+            let nowTs = now.timeIntervalSince1970
+            if last == 0 || nowTs - last >= 7 * 86400 {
+                defaults.set(nowTs, forKey: Self.lastWeeklyAuditKey)
+                evs.append(.weeklyCycleAnomaly(audit.summaryText))
             }
         }
         evs.forEach(fire)

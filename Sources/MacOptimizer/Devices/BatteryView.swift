@@ -155,12 +155,15 @@ struct BatteryPage: View {
                             kv("标称容量（BMS）", drift.nominalLabel(nominalMah: s.nominalMah), DS.text.good)
                         }
                         kv("设计容量", s.designMah > 0 ? "\(s.designMah) mAh" : Fmt.dash)
+                        let weekly = hist.store.weeklyAudit(snapshot: s, cycleThreshold: al.settings.weeklyCycleThreshold, now: now)
                         let cycleValue: String = {
                             guard let c = s.cycles else { return "—" }
+                            if let w = weekly, w.isAbnormal, w.deltaCycles > 0 { return "\(c) 次（近 \(w.spanDays) 天 +\(w.deltaCycles)）" }
                             if let v = velocity { return "\(c) 次（\(v.badgeText)）" }
+                            if let w = weekly, w.spanDays > 0 { return "\(c) 次（近 \(w.spanDays) 天 +\(w.deltaCycles)）" }
                             return "\(c) 次"
                         }()
-                        kv("循环次数", cycleValue, velocity?.isHigh == true ? DS.text.warn : .primary)
+                        kv("循环次数", cycleValue, (velocity?.isHigh == true || weekly?.isAbnormal == true) ? DS.text.warn : .primary)
                         kv("温度", s.batteryTemp.map { String(format: "%.1f°C", $0) } ?? Fmt.dash, (s.batteryTemp ?? 0) > 40 ? DS.text.warn : .primary)
                         kv("系统健康状态", s.batteryCondition.isEmpty ? "未取得" : s.batteryCondition)
                     }
@@ -256,6 +259,10 @@ struct BatteryPage: View {
         Toggle("电量 ≤ \(al.settings.criticalLevel)% 时全屏发光提醒", isOn: $al.settings.criticalGlow)
         Toggle("外设电量 ≤ \(al.settings.deviceLow)% 或充满时提醒", isOn: $al.settings.deviceAlertsOn)
         Toggle("长期限充未满充提醒（每 \(al.settings.calibrationIntervalDays) 天）", isOn: $al.settings.calibrationReminderOn)
+        HStack(spacing: 10) {
+            Toggle("每周核对电池循环（7 天 ≥", isOn: $al.settings.weeklyCycleAuditOn)
+            Stepper("\(al.settings.weeklyCycleThreshold) 次异常提醒）", value: $al.settings.weeklyCycleThreshold, in: 2...15, step: 1).fixedSize()
+        }
     }
     var sounds: some View {
         Card(title: "提示音", icon: "speaker.wave.2") {
