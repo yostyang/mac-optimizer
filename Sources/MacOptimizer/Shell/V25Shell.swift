@@ -61,8 +61,8 @@ enum QuickActionList {
                         stateLabel: { ui.micMuted ? "已静音" : "正常" },
                         run: { if Mic.setMuted(!Mic.muted) { ui.micMuted = Mic.muted } }),
             QuickAction(id: "act.awake", symbol: ka.on ? "sun.max.fill" : "sun.max", title: "常亮",
-                        hint: "防止息屏", isOn: { ka.on },
-                        stateLabel: { ka.on ? "已开启" : "关闭" }, run: { ka.toggle() }),
+                        hint: ka.pausedOnBattery ? "拔电已暂停" : "防止息屏", isOn: { ka.on },
+                        stateLabel: { ka.on ? "已开启" : (ka.pausedOnBattery ? "已暂停（电池）" : "关闭") }, run: { ka.toggle() }),
             QuickAction(id: "act.clean", symbol: "sparkles", title: "擦屏", hint: "Esc 退出",
                         isOn: { false }, stateLabel: { "" }, run: { Overlay.cleanScreen() }),
             QuickAction(id: "act.charge", symbol: "battery.75", title: "充电上限",
@@ -712,9 +712,16 @@ struct SettingsPage: View {
                             .padding(.leading, 38).padding(.trailing, 8).padding(.vertical, 4)
                     }
                     Hairline().padding(.leading, 38)
-                    SettingRow(symbol: "sun.max", tint: warn, title: "常亮", sub: "临时阻止自动息屏，关闭后恢复系统默认") {
-                        Toggle("", isOn: Binding(get: { ka.on }, set: { if $0 != ka.on { ka.toggle() } }))
+                    SettingRow(symbol: "sun.max", tint: warn, title: "常亮",
+                               sub: ka.pausedOnBattery ? "当前使用电池已自动暂停，重新插电后自动恢复" : "临时阻止自动息屏，关闭后恢复系统默认") {
+                        Toggle("", isOn: Binding(get: { ka.on || ka.pausedOnBattery }, set: { if $0 != (ka.on || ka.pausedOnBattery) { ka.toggle() } }))
                             .toggleStyle(.switch).controlSize(.small).labelsHidden().accessibilityIdentifier("set.awake")
+                    }
+                    Hairline().padding(.leading, 38)
+                    SettingRow(symbol: "battery.50", tint: DS.metric.battery, title: "拔掉电源时自动暂停常亮",
+                               sub: "用电池时自动释放防息屏锁，防止忘关耗电；插回电源自动恢复") {
+                        Toggle("", isOn: $ka.pauseOnBattery)
+                            .toggleStyle(.switch).controlSize(.small).labelsHidden().accessibilityIdentifier("set.awake.pauseOnBattery")
                     }
                     Hairline().padding(.leading, 38)
                     SettingRow(symbol: "powerplug", tint: DS.metric.battery, title: "接显示器模式", sub: "插电并连接外接屏时，息屏仍保持网络") {

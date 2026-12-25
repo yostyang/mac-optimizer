@@ -593,8 +593,8 @@ struct ActiveStatusPills: View {
                 Button { Nav.shared.sel = .settings } label: { StatusPill(title: dock.active ? "接显示器 · 生效" : "接显示器 · 待机") }
                     .buttonStyle(.plain).help("查看常驻模式设置")
             }
-            if ka.on {
-                Button { Nav.shared.sel = .settings } label: { StatusPill(title: "常亮") }
+            if ka.on || ka.pausedOnBattery {
+                Button { Nav.shared.sel = .settings } label: { StatusPill(title: ka.on ? "常亮" : "常亮 · 拔电暂停") }
                     .buttonStyle(.plain).help("查看常亮设置")
             }
             Button { showActions = true } label: { Image(systemName: "ellipsis.circle") }

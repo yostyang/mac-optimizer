@@ -840,6 +840,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             BatteryCalibration.shared.handle($0)
             BatteryAlerts.shared.handle($0)
             V19Store.shared.handle($0)
+            KeepAwake.shared.handlePower(onAC: $0.onAC || (ChargeClient.shared.st.adapterCut && ChargeClient.shared.st.plugged))
         }
         EnergyTracker.shared.onDrain = { BatteryAlerts.shared.drain($0, $1) }
         #if MO_TESTS

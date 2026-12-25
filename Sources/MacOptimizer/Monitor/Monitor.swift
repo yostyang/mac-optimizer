@@ -626,15 +626,84 @@ enum PowerAssertions {
 final class KeepAwake: ObservableObject {
     static var shared = KeepAwake()
     static let key = "keepAwake.enabled"
+    static let pauseOnBatteryKey = "keepAwake.pauseOnBattery"
     @Published private(set) var on = false
+    @Published private(set) var pausedOnBattery = false
+    @Published var pauseOnBattery: Bool {
+        didSet {
+            defaults.set(pauseOnBattery, forKey: Self.pauseOnBatteryKey)
+            if !pauseOnBattery && pausedOnBattery && savedOn {
+                pausedOnBattery = false
+                startAssertion()
+            } else if pauseOnBattery && on && !readPower() {
+                pauseForBattery()
+            }
+        }
+    }
+    var readPower: @MainActor () -> Bool = DockMode.systemOnAC
     private var id: IOPMAssertionID = 0
+    private var lastOnAC: Bool? = nil
     var defaults: UserDefaults
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if defaults.object(forKey: Self.pauseOnBatteryKey) == nil {
+            self.pauseOnBattery = true
+        } else {
+            self.pauseOnBattery = defaults.bool(forKey: Self.pauseOnBatteryKey)
+        }
+    }
     /// 用户点按钮：切换并保存，下次启动（含 --background）按保存的状态恢复
-    func toggle() { on ? stop() : startAssertion(); defaults.set(on, forKey: Self.key) }
+    func toggle() {
+        if on || pausedOnBattery {
+            stop()
+            pausedOnBattery = false
+            defaults.set(false, forKey: Self.key)
+        } else {
+            defaults.set(true, forKey: Self.key)
+            pausedOnBattery = false
+            startAssertion()
+            lastOnAC = readPower()
+        }
+    }
     var savedOn: Bool { defaults.bool(forKey: Self.key) }
     /// 启动时恢复；退出时 stop() 只释放断言，不改保存的状态
-    func restore() { if savedOn { startAssertion() } }
+    func restore() {
+        let onAC = readPower()
+        lastOnAC = onAC
+        guard savedOn else { return }
+        if pauseOnBattery && !onAC {
+            pausedOnBattery = true
+        } else {
+            pausedOnBattery = false
+            startAssertion()
+        }
+    }
+    /// 电源状态变化（由采样周期回调）：拔电自动暂停常亮，重新插电自动恢复
+    func handlePower(onAC: Bool) {
+        defer { lastOnAC = onAC }
+        guard pauseOnBattery else {
+            if pausedOnBattery && savedOn {
+                pausedOnBattery = false
+                startAssertion()
+            }
+            return
+        }
+        if !onAC {
+            // 仅在 AC→电池 切换时自动暂停；若用户拔电后手动点击开启，允许本次临时常亮
+            if on && (lastOnAC ?? true) {
+                pauseForBattery()
+            }
+        } else {
+            if pausedOnBattery && savedOn {
+                pausedOnBattery = false
+                startAssertion()
+            }
+        }
+    }
+    private func pauseForBattery() {
+        stop()
+        pausedOnBattery = true
+    }
     func startAssertion() {
         guard !on else { return }
         if IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Mac一键优化：保持常亮" as CFString, &id) == kIOReturnSuccess { on = true }
