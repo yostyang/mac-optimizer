@@ -16,6 +16,9 @@ struct BatteryPage: View {
     @ObservedObject var al = BatteryAlerts.shared
     @ObservedObject var en = EnergyTracker.shared
     @ObservedObject var cc = ChargeClient.shared
+    @ObservedObject var hist = BatteryHistory.shared
+    @ObservedObject var cal = BatteryCalibration.shared
+    @ObservedObject var awake = KeepAwake.shared
     @State private var range: EnergyStore.Range = .day
     @State private var tab = 0
     var now = Date()
@@ -124,7 +127,15 @@ struct BatteryPage: View {
         HStack { Text(k).font(DS.sub()).foregroundColor(DS.text.secondary); Spacer(); Text(v).font(DS.sub(.medium)).foregroundColor(c).monospacedDigit() }
     }
     func health(_ s: Snapshot) -> some View {
-        Card(title: "电池健康", icon: "heart.text.square") {
+        let drift = BatteryBMSDrift.evaluate(designMah: s.designMah, fullMah: s.fullMah, nominalMah: s.nominalMah)
+        let velocity = hist.store.velocity(days: 30, now: now)
+        let limitOn = cc.phase == .ready && cc.st.settings.enabled
+        let dueDays = hist.store.calibrationDueDays(limitEnabled: limitOn, intervalDays: al.settings.calibrationIntervalDays, now: now)
+        let adv = BatteryAdvisor.evaluate(
+            snapshot: s, drift: drift, velocity: velocity, calibrationDueDays: dueDays,
+            calibrationActive: cal.isActive, limitEnabled: limitOn, keepAwakeOn: awake.on
+        )
+        return Card(title: "电池健康", icon: "heart.text.square") {
             if let b = s.battery {
                 HStack(spacing: 14) {
                     ZStack {
@@ -139,22 +150,31 @@ struct BatteryPage: View {
                     VStack(spacing: 4) {
                         kv("容量比（估算）", s.batteryHealth.map { "\($0)%" } ?? Fmt.dash, (s.batteryHealth ?? 100) < 80 ? DS.text.warn : .primary)
                         kv("当前最大容量", s.fullMah > 0 ? "\(s.fullMah) mAh" : Fmt.dash)
+                        if let drift {
+                            kv("标称容量（BMS）", drift.nominalLabel(nominalMah: s.nominalMah), DS.text.good)
+                        }
                         kv("设计容量", s.designMah > 0 ? "\(s.designMah) mAh" : Fmt.dash)
-                        kv("循环次数", s.cycles.map { "\($0) 次" } ?? "—")
+                        let cycleValue: String = {
+                            guard let c = s.cycles else { return "—" }
+                            if let v = velocity { return "\(c) 次（\(v.badgeText)）" }
+                            return "\(c) 次"
+                        }()
+                        kv("循环次数", cycleValue, velocity?.isHigh == true ? DS.text.warn : .primary)
                         kv("温度", s.batteryTemp.map { String(format: "%.1f°C", $0) } ?? Fmt.dash, (s.batteryTemp ?? 0) > 40 ? DS.text.warn : .primary)
                         kv("系统健康状态", s.batteryCondition.isEmpty ? "未取得" : s.batteryCondition)
                     }
                 }
                 Footnote(text: "容量比为估算；系统状态独立读取；温度：\(s.batteryTempSource.isEmpty ? "未取得" : s.batteryTempSource)。")
-                Text(advice(s)).font(DS.sub()).foregroundColor(DS.text.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(adv.text).font(DS.sub()).foregroundColor(adv.kind == .warn ? DS.text.warn : DS.text.secondary).fixedSize(horizontal: false, vertical: true)
+                    if adv.suggestCalibration && limitOn && !cal.isActive {
+                        Spacer(minLength: 4)
+                        Button("满充校准") { cal.start(chargeClient: cc, snapshot: s) }
+                            .buttonStyle(.plain).font(DS.sub(.medium)).foregroundColor(accentText).fixedSize()
+                    }
+                }
             } else { StateLine(kind: .unknown, text: "未读取到内置电池信息", detail: "可能没有内置电池，或系统暂时未返回数据。", id: "battery.health.unknown") }
         }
-    }
-    func advice(_ s: Snapshot) -> String {
-        if let t = s.batteryTemp, t > 40 { return "⚠️ 电池温度偏高，避免边充电边高负载，放在通风处。" }
-        if s.batteryCondition == "建议维修" { return "系统提示电池需要维修，可在系统电池设置中查看详情。" }
-        if let h = s.batteryHealth, h < 80 { return "估算容量比低于 80%，可在系统电池设置中核对健康状态。" }
-        return s.batteryHealth != nil && s.batteryCondition == "正常" ? "电池状态良好。可在下方管理充电上限。" : "部分健康信息尚未取得，可在系统电池设置中查看。"
     }
     var energy: some View {
         let rows = Array(en.store.summary(range, now: now).prefix(6))
@@ -230,6 +250,7 @@ struct BatteryPage: View {
         Toggle("应用耗电异常", isOn: $al.settings.drainAlertsOn)
         Toggle("电量 ≤ \(al.settings.criticalLevel)% 时全屏发光提醒", isOn: $al.settings.criticalGlow)
         Toggle("外设电量 ≤ \(al.settings.deviceLow)% 或充满时提醒", isOn: $al.settings.deviceAlertsOn)
+        Toggle("长期限充未满充提醒（每 \(al.settings.calibrationIntervalDays) 天）", isOn: $al.settings.calibrationReminderOn)
     }
     var sounds: some View {
         Card(title: "提示音", icon: "speaker.wave.2") {

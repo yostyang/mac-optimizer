@@ -15,6 +15,30 @@ struct BatterySettings: Codable, Equatable {
     var drainAlertsOn = false
     var energyTracking = true
     var menuIndicator = "cpu"   // cpu / score / battery
+    var calibrationReminderOn = true
+    var calibrationIntervalDays = 30
+
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        alertsOn = try c.decodeIfPresent(Bool.self, forKey: .alertsOn) ?? false
+        lowThresholds = try c.decodeIfPresent([Int].self, forKey: .lowThresholds) ?? [20, 10]
+        upperOn = try c.decodeIfPresent(Bool.self, forKey: .upperOn) ?? true
+        upper = try c.decodeIfPresent(Int.self, forKey: .upper) ?? 80
+        plugOn = try c.decodeIfPresent(Bool.self, forKey: .plugOn) ?? true
+        unplugOn = try c.decodeIfPresent(Bool.self, forKey: .unplugOn) ?? true
+        fullOn = try c.decodeIfPresent(Bool.self, forKey: .fullOn) ?? true
+        sounds = try c.decodeIfPresent([String: String].self, forKey: .sounds) ?? ["plug": "Pop", "unplug": "Bottle", "upper": "Glass", "full": "Hero", "low": "Sosumi"]
+        criticalGlow = try c.decodeIfPresent(Bool.self, forKey: .criticalGlow) ?? false
+        criticalLevel = try c.decodeIfPresent(Int.self, forKey: .criticalLevel) ?? 5
+        deviceAlertsOn = try c.decodeIfPresent(Bool.self, forKey: .deviceAlertsOn) ?? false
+        deviceLow = try c.decodeIfPresent(Int.self, forKey: .deviceLow) ?? 15
+        drainAlertsOn = try c.decodeIfPresent(Bool.self, forKey: .drainAlertsOn) ?? false
+        energyTracking = try c.decodeIfPresent(Bool.self, forKey: .energyTracking) ?? true
+        menuIndicator = try c.decodeIfPresent(String.self, forKey: .menuIndicator) ?? "cpu"
+        calibrationReminderOn = try c.decodeIfPresent(Bool.self, forKey: .calibrationReminderOn) ?? true
+        calibrationIntervalDays = try c.decodeIfPresent(Int.self, forKey: .calibrationIntervalDays) ?? 30
+    }
 
     static let key = "battery.settings"
     static func load(_ d: UserDefaults = .standard) -> BatterySettings {
@@ -29,8 +53,10 @@ enum AlertEvent: Equatable {
     case plugged, unplugged, upper(Int), full, low(Int, critical: Bool)
     case deviceLow(String, Int), deviceFull(String)
     case drain(String, Double)
+    case calibrationDue(Int)
+    case calibrationDone(String)
     var soundKey: String {
-        switch self { case .plugged: return "plug"; case .unplugged: return "unplug"; case .upper: return "upper"; case .full: return "full"; case .low, .deviceLow: return "low"; case .deviceFull: return "full"; case .drain: return "low" }
+        switch self { case .plugged: return "plug"; case .unplugged: return "unplug"; case .upper: return "upper"; case .full, .calibrationDone: return "full"; case .low, .deviceLow, .drain, .calibrationDue: return "low"; case .deviceFull: return "full" }
     }
     var text: (String, String) {
         switch self {
@@ -42,6 +68,8 @@ enum AlertEvent: Equatable {
         case .deviceLow(let n, let p): return ("\(n) 电量低", "剩余 \(p)%，记得充电")
         case .deviceFull(let n): return ("\(n) 已充满", "电量 100%")
         case .drain(let n, let wh): return ("\(n) 耗电异常", String(format: "过去一小时用了约 %.1f Wh，明显高于平时", wh))
+        case .calibrationDue(let days): return ("建议做一次满充校准", "已连续 \(days) 天未满充，可在电池页一键满充校准，减少电量估算偏移")
+        case .calibrationDone(let summary): return ("满充校准已完成", summary)
         }
     }
 }
@@ -289,13 +317,30 @@ final class BatteryAlerts: ObservableObject {
         default: return ("正在读取系统通知权限…", false)
         }
     }
+    static let lastCalReminderKey = "battery.calibration.lastReminderAt"
     func handle(_ x: Snapshot) {
         let s = settings
         guard s.alertsOn else { return }
         var evs: [AlertEvent] = []
         if let lvl = x.battery { evs += engine.update(level: lvl, onAC: x.onAC, settings: s) }
         if s.deviceAlertsOn { evs += engine.devices(x.devices, settings: s) }
+        if s.calibrationReminderOn, !BatteryCalibration.shared.isActive,
+           let dueDays = BatteryHistory.shared.store.calibrationDueDays(
+               limitEnabled: ChargeClient.shared.st.settings.enabled,
+               intervalDays: s.calibrationIntervalDays
+           ) {
+            let last = defaults.double(forKey: Self.lastCalReminderKey)
+            let nowTs = Date().timeIntervalSince1970
+            if last == 0 || nowTs - last >= 7 * 86400 {
+                defaults.set(nowTs, forKey: Self.lastCalReminderKey)
+                evs.append(.calibrationDue(dueDays))
+            }
+        }
         evs.forEach(fire)
+    }
+    func fireCalibrationDone(_ result: CalibrationResult) {
+        guard settings.alertsOn else { return }
+        fire(.calibrationDone(result.summaryText))
     }
     func drain(_ app: String, _ wh: Double) {
         guard settings.alertsOn, settings.drainAlertsOn else { return }

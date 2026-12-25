@@ -835,7 +835,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             DispatchQueue.main.async { w.contentView = NSView(); if UIState.shared.menuBar { NSApp.setActivationPolicy(.accessory) } }
         }
         UIState.shared.openMain = { [weak self] in self?.showMain() }
-        mon.onSample = { BatteryAlerts.shared.handle($0); V19Store.shared.handle($0) }
+        mon.onSample = {
+            BatteryHistory.shared.record($0)
+            BatteryCalibration.shared.handle($0)
+            BatteryAlerts.shared.handle($0)
+            V19Store.shared.handle($0)
+        }
         EnergyTracker.shared.onDrain = { BatteryAlerts.shared.drain($0, $1) }
         #if MO_TESTS
         if args.contains("--snapshot") || args.contains("--uitest") {

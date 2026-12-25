@@ -24,7 +24,7 @@ struct Snapshot: Equatable {
     var fans: [Double]? = nil; var fanMin = 0.0; var fanMax = 0.0
     var battery: Int? = nil; var batteryHealth: Int? = nil; var charging = false; var onAC = false; var cycles: Int? = nil; var timeRemaining: Int? = nil
     var devices: [DeviceBattery] = []
-    var batteryTemp: Double? = nil; var batteryTempSource = ""; var batteryCondition = ""; var designMah = 0; var fullMah = 0
+    var batteryTemp: Double? = nil; var batteryTempSource = ""; var batteryCondition = ""; var designMah = 0; var fullMah = 0; var nominalMah = 0
     var batteryVoltageV: Double? = nil; var batteryCurrentA: Double? = nil; var batteryAdapterWatts: Double? = nil; var lowPowerMode: Bool? = nil
     var batteryInputWatts: Double?; var batteryPowerUpdated: Date?; var batteryInputSource = ""; var batteryFullyCharged = false
     var top: [ProcInfo] = []
@@ -206,7 +206,7 @@ enum Readers {
         guard svc != 0 else {
             s.battery = nil; s.batteryHealth = nil; s.cycles = nil; s.timeRemaining = nil
             s.batteryTemp = nil; s.batteryTempSource = ""; s.batteryCondition = ""
-            s.designMah = 0; s.fullMah = 0; s.lowPowerMode = nil
+            s.designMah = 0; s.fullMah = 0; s.nominalMah = 0; s.lowPowerMode = nil
             s.batteryVoltageV = nil; s.batteryCurrentA = nil
             s.batteryInputWatts = nil; s.batteryAdapterWatts = nil; s.batteryPowerUpdated = nil
             s.batteryInputSource = ""; s.batteryFullyCharged = false; s.onAC = false; s.charging = false
@@ -223,8 +223,10 @@ enum Readers {
         s.cycles = (prop("CycleCount") as? NSNumber)?.intValue
         let bd = prop("BatteryData") as? [String: Any]
         let design = (prop("DesignCapacity") as? NSNumber)?.doubleValue ?? (bd?["DesignCapacity"] as? NSNumber)?.doubleValue ?? 0
-        let full = (prop("AppleRawMaxCapacity") as? NSNumber)?.doubleValue ?? (prop("NominalChargeCapacity") as? NSNumber)?.doubleValue ?? (bd?["NominalChargeCapacity"] as? NSNumber)?.doubleValue ?? 0
-        s.designMah = design > 0 ? Int(design) : 0; s.fullMah = full > 0 ? Int(full) : 0
+        let rawMax = (prop("AppleRawMaxCapacity") as? NSNumber)?.doubleValue ?? 0
+        let nominal = (prop("NominalChargeCapacity") as? NSNumber)?.doubleValue ?? (bd?["NominalChargeCapacity"] as? NSNumber)?.doubleValue ?? 0
+        let full = rawMax > 0 ? rawMax : nominal
+        s.designMah = design > 0 ? Int(design) : 0; s.fullMah = full > 0 ? Int(full) : 0; s.nominalMah = nominal > 0 ? Int(nominal) : 0
         let smartTemp = (prop("Temperature") as? NSNumber).map { $0.doubleValue / 100 }.flatMap { (0...80).contains($0) ? $0 : nil }
         let hidTemp = smartTemp == nil ? HIDTemp.batteryTemp() : nil
         s.batteryTemp = smartTemp ?? hidTemp

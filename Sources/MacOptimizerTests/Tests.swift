@@ -188,6 +188,7 @@ enum MOTests {
         V232Tests.tests()
         V233Tests.tests()
         V234Tests.tests()
+        BatteryHealthTests.tests()
         CommercializationTests.tests()
         sec("持久化")
         let d = UserDefaults(suiteName: "mo-selftest")!; d.removePersistentDomain(forName: "mo-selftest")

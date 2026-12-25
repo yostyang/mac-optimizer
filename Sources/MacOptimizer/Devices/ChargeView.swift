@@ -187,6 +187,7 @@ final class ChargeClient: ObservableObject {
 
 struct ChargeCard: View {
     @ObservedObject var c: ChargeClient
+    @ObservedObject var cal = BatteryCalibration.shared
     var body: some View {
         Card(title: "充电控制", icon: "bolt.batteryblock") {
             upgradeLine
@@ -242,10 +243,19 @@ struct ChargeCard: View {
     @ViewBuilder var controls: some View {
         let s = c.st, sum = summary
         HStack {
-            Toggle("启用充电上限", isOn: Binding(get: { s.settings.enabled }, set: { c.setLimit(s.settings.limit, enabled: $0) })).toggleStyle(.switch).controlSize(.small).accessibilityIdentifier("charge.enabled")
+            Toggle("启用充电上限", isOn: Binding(get: { s.settings.enabled }, set: { c.setLimit(s.settings.limit, enabled: $0) })).toggleStyle(.switch).controlSize(.small).disabled(cal.isActive).accessibilityIdentifier("charge.enabled")
             Spacer()
-            Text(sum.cardLine(enabled: s.settings.enabled)).font(DS.sub()).foregroundColor(sum.holding ? DS.text.good : (sum.pause != nil ? DS.text.warn : DS.text.secondary)).lineLimit(2).multilineTextAlignment(.trailing)
+            Text(cal.isActive ? "满充校准进行中" : sum.cardLine(enabled: s.settings.enabled)).font(DS.sub()).foregroundColor(cal.isActive ? accentText : (sum.holding ? DS.text.good : (sum.pause != nil ? DS.text.warn : DS.text.secondary))).lineLimit(2).multilineTextAlignment(.trailing)
         }.font(DS.sub())
+        if cal.isActive {
+            HStack(spacing: 8) {
+                Label(cal.statusLine(), systemImage: "dial.high")
+                    .font(DS.sub()).foregroundColor(cal.state.phase == .pausedUnplugged ? DS.text.warn : accentText)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("charge.calibrate.status")
+                Spacer(minLength: 6)
+                Button("取消校准") { cal.cancel(chargeClient: c) }.buttonStyle(PillButton(filled: false)).accessibilityIdentifier("charge.calibrate.cancel")
+            }
+        }
         Group {
             HStack(spacing: 6) {
                 Text("上限")
@@ -266,15 +276,20 @@ struct ChargeCard: View {
             } else if s.caps.adapter {
                 Toggle("高于上限时自动放电（插着电源也用电池）", isOn: Binding(get: { s.settings.autoDischarge }, set: { c.setDischarge($0) })).toggleStyle(.switch).controlSize(.small)
             }
-        }.font(DS.sub()).disabled(!s.settings.enabled).opacity(s.settings.enabled ? 1 : 0.5)
+        }.font(DS.sub()).disabled(!s.settings.enabled || cal.isActive).opacity(s.settings.enabled && !cal.isActive ? 1 : 0.5)
         HStack(spacing: 8) {
-            Button { c.topUp(!s.topUp) } label: { Label(s.topUp ? "取消充满" : "充到 100%", systemImage: "bolt.fill").lineLimit(1).fixedSize() }.buttonStyle(PillButton(filled: false)).disabled(!s.settings.enabled).accessibilityIdentifier("charge.topup")
+            Button { c.topUp(!s.topUp) } label: { Label(s.topUp ? "取消充满" : "充到 100%", systemImage: "bolt.fill").lineLimit(1).fixedSize() }.buttonStyle(PillButton(filled: false)).disabled(!s.settings.enabled || cal.isActive).accessibilityIdentifier("charge.topup")
+            Button { cal.start(chargeClient: c) } label: { Label("满充校准", systemImage: "dial.high").lineLimit(1).fixedSize() }.buttonStyle(PillButton(filled: false)).disabled(!s.settings.enabled || cal.isActive).accessibilityIdentifier("charge.calibrate")
+                .help("临时关闭充电上限，充到 100% 后静置 90 分钟，自动恢复原上限")
             if s.caps.led {
                 Toggle(isOn: Binding(get: { s.settings.led }, set: { c.setLED($0) })) { Text("MagSafe 灯").lineLimit(1).fixedSize() }.toggleStyle(.switch).controlSize(.small).font(DS.sub())
-                    .help("保持在上限时绿灯，充电时橙灯").disabled(!s.settings.enabled)
+                    .help("保持在上限时绿灯，充电时橙灯").disabled(!s.settings.enabled || cal.isActive)
             }
             Spacer()
             Button { c.uninstall() } label: { Text("卸载充电助手").lineLimit(1).fixedSize() }.buttonStyle(PillButton(filled: false)).disabled(c.busy).accessibilityIdentifier("charge.uninstall")
+        }
+        if let res = cal.lastResult, !cal.isActive {
+            small(res.summaryText)
         }
         small("与系统充电上限同开时取较低者。接外接屏时自动暂停。关/卸载即恢复默认。")
     }

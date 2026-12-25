@@ -1,0 +1,120 @@
+import Foundation
+
+@MainActor
+enum BatteryHealthTests {
+    static func tests() {
+        MOTests.sec("电池健康深化（BMS 双口径 / 满充校准 / 循环增速 / 场景建议）")
+        bmsDriftTests()
+        historyAndVelocityTests()
+        calibrationTests()
+        advisorTests()
+    }
+
+    private static func bmsDriftTests() {
+        // 真实案例：Design 8694, RawMax 7136 (82.1%), Nominal 7380 (84.9%) -> 差 2.8%
+        let drift = BatteryBMSDrift.evaluate(designMah: 8694, fullMah: 7136, nominalMah: 7380)
+        MOTests.check(drift != nil, "标称容量高于实测 ≥ 2% 时识别 BMS 偏移")
+        if let drift {
+            MOTests.check(drift.deltaMah == 244, "偏移毫安时计算准确", "\(drift.deltaMah) mAh")
+            MOTests.check(abs(drift.deltaPercent - 2.806) < 0.05, "偏移百分比计算准确", String(format: "%.2f%%", drift.deltaPercent))
+            MOTests.check(drift.nominalLabel(nominalMah: 7380).contains("7380 mAh") && drift.nominalLabel(nominalMah: 7380).contains("84.9%"), "标称容量文案准确")
+        }
+        // 差值不足 2% 不触发偏移提示
+        MOTests.check(BatteryBMSDrift.evaluate(designMah: 8694, fullMah: 7300, nominalMah: 7380) == nil, "偏移小于 2% 时不误报")
+        // 标称低于或等于实测不触发
+        MOTests.check(BatteryBMSDrift.evaluate(designMah: 8694, fullMah: 7400, nominalMah: 7380) == nil, "标称不高于实测时不触发")
+    }
+
+    private static func historyAndVelocityTests() {
+        var store = BatteryHistoryStore()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let base = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // 样本跨度不足 7 天：不返回伪趋势
+        var s = Snapshot(); s.battery = 80; s.onAC = true; s.cycles = 142; s.designMah = 8694; s.fullMah = 7800; s.nominalMah = 7900
+        store.record(s, at: base, calendar: cal)
+        s.cycles = 148
+        store.record(s, at: base.addingTimeInterval(5 * 86400), calendar: cal)
+        MOTests.check(store.velocity(days: 30, now: base.addingTimeInterval(5 * 86400), calendar: cal) == nil, "样本不足 7 天不输出伪增速")
+
+        // 30 天新增 32 次循环（日均 1.07 次 -> 偏高频）
+        s.cycles = 174
+        let day30 = base.addingTimeInterval(30 * 86400)
+        store.record(s, at: day30, calendar: cal)
+        let v30 = store.velocity(days: 30, now: day30, calendar: cal)
+        MOTests.check(v30 != nil && v30?.deltaCycles == 32 && v30?.isHigh == true, "30 天 +32 次循环识别为偏高频", "\(String(describing: v30))")
+
+        // 连续 30 天未满充且开启限充 -> 触发校准到期
+        let due = store.calibrationDueDays(limitEnabled: true, intervalDays: 30, now: day30, calendar: cal)
+        MOTests.check(due != nil && (due ?? 0) >= 30, "限充 30 天未满充触发校准到期", "\(String(describing: due))")
+        MOTests.check(store.calibrationDueDays(limitEnabled: false, intervalDays: 30, now: day30, calendar: cal) == nil, "未开限充不催促满充校准")
+
+        // 满充或校准后重置计时
+        store.markCalibrated(at: day30)
+        MOTests.check(store.calibrationDueDays(limitEnabled: true, intervalDays: 30, now: day30.addingTimeInterval(5 * 86400), calendar: cal) == nil, "校准完成后重置到期计时")
+
+        // JSON 存盘往返
+        let data = try! JSONEncoder().encode(store)
+        MOTests.check((try? JSONDecoder().decode(BatteryHistoryStore.self, from: data)) == store, "电池日记 JSON 存盘往返一致")
+    }
+
+    private static func calibrationTests() {
+        let t0 = Date(timeIntervalSince1970: 1_760_000_000)
+        var s = Snapshot(); s.battery = 65; s.onAC = true; s.fullMah = 7136; s.nominalMah = 7380; s.designMah = 8694; s.batteryHealth = 82
+        var st = CalibrationEngine.start(currentLimit: 80, currentEnabled: true, soakMinutes: 90, snapshot: s, now: t0)
+        MOTests.check(st.phase == .charging && st.savedLimit == 80 && st.savedEnabled, "插电未满时启动校准进入充电阶段")
+
+        // 中途拔电 -> 暂停
+        s.onAC = false
+        MOTests.check(CalibrationEngine.tick(state: &st, snapshot: s, now: t0.addingTimeInterval(300)) == .none && st.phase == .pausedUnplugged, "中途拔电自动暂停校准")
+
+        // 重新插电 -> 恢复充电
+        s.onAC = true; s.battery = 92
+        MOTests.check(CalibrationEngine.tick(state: &st, snapshot: s, now: t0.addingTimeInterval(600)) == .none && st.phase == .charging, "重新插电自动恢复充电")
+
+        // 达到 100% -> 进入满电静置（不提前结束）
+        s.battery = 100; s.batteryFullyCharged = true
+        let tFull = t0.addingTimeInterval(1800)
+        MOTests.check(CalibrationEngine.tick(state: &st, snapshot: s, now: tFull) == .none && st.phase == .soaking, "充到 100% 后进入满电静置阶段")
+        MOTests.check(st.remainingSoakMinutes(now: tFull.addingTimeInterval(30 * 60)) == 60, "静置 30 分钟后剩余 60 分钟")
+
+        // 静置满 90 分钟 -> 完成并返回容量变化结果
+        s.fullMah = 7360; s.batteryHealth = 85
+        let act = CalibrationEngine.tick(state: &st, snapshot: s, now: tFull.addingTimeInterval(90 * 60))
+        if case .completed(let res) = act {
+            MOTests.check(res.beforeFullMah == 7136 && res.afterFullMah == 7360 && res.deltaMah == 224, "校准完成记录前后容量回弹", res.summaryText)
+        } else {
+            MOTests.check(false, "静置满时长后完成校准")
+        }
+        MOTests.check(!st.isActive, "校准完成后状态归位 idle")
+
+        // 控制器集成测试（使用独立 UserDefaults 与 offline ChargeClient，绝不触碰真实助手/设置）
+        let suite = "mo.test.cal.\(getpid())"
+        let ud = UserDefaults(suiteName: suite)!; ud.removePersistentDomain(forName: suite)
+        defer { ud.removePersistentDomain(forName: suite) }
+        let cc = ChargeClient(caps: ChargeCaps(inhibit: .none, adapter: true, led: false))
+        cc.offline = true; cc.phase = .ready; cc.st.settings.limit = 80; cc.st.settings.enabled = true
+        let cal = BatteryCalibration(defaults: ud)
+        var s2 = Snapshot(); s2.battery = 75; s2.onAC = true; s2.fullMah = 7136; s2.batteryHealth = 82
+        cal.start(soakMinutes: 60, chargeClient: cc, snapshot: s2, now: t0)
+        MOTests.check(cal.isActive && !cc.st.settings.enabled, "开始校准时临时关闭充电上限")
+        cal.cancel(chargeClient: cc)
+        MOTests.check(!cal.isActive && cc.st.settings.enabled && cc.st.settings.limit == 80, "取消校准时自动恢复原 80% 上限")
+    }
+
+    private static func advisorTests() {
+        var s = Snapshot(); s.battery = 78; s.batteryHealth = 82; s.batteryCondition = "正常"; s.batteryTemp = 31; s.designMah = 8694; s.fullMah = 7136; s.nominalMah = 7380
+        let drift = BatteryBMSDrift.evaluate(designMah: s.designMah, fullMah: s.fullMah, nominalMah: s.nominalMah)
+        let adv1 = BatteryAdvisor.evaluate(snapshot: s, drift: drift, velocity: nil, calibrationDueDays: nil, calibrationActive: false, limitEnabled: true, keepAwakeOn: false)
+        MOTests.check(adv1.suggestCalibration && adv1.text.contains("满充校准"), "检测到 BMS 偏移时建议满充校准")
+
+        let highVel = BatteryCycleVelocity(windowDays: 30, deltaCycles: 32, perDay: 1.07)
+        let adv2 = BatteryAdvisor.evaluate(snapshot: s, drift: nil, velocity: highVel, calibrationDueDays: nil, calibrationActive: false, limitEnabled: true, keepAwakeOn: false)
+        MOTests.check(adv2.kind == .warn && adv2.text.contains("电源直供"), "高频循环且开限充时提醒桌边插电走电源直供")
+
+        s.batteryTemp = 42
+        let adv3 = BatteryAdvisor.evaluate(snapshot: s, drift: drift, velocity: highVel, calibrationDueDays: 35, calibrationActive: false, limitEnabled: true, keepAwakeOn: true)
+        MOTests.check(adv3.kind == .warn && adv3.text.contains("保持常亮"), "高温优先级最高且识别常亮状态")
+    }
+}
